@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plan de Mantención</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app" class="app">
+  <aside class="side no-print">
+    <div class="brand">
+      <div class="brand-mark">PM</div>
+      <div>
+        <div class="brand-name" id="brandName">Plan de Mantención</div>
+        <div class="brand-sub" id="brandSub"></div>
+      </div>
+    </div>
+    <nav class="nav">
+      <a href="#/panel" data-r="panel"><span class="ico">◧</span>Panel</a>
+      <a href="#/plan" data-r="plan"><span class="ico">◷</span>Plan de mantención</a>
+      <a href="#/inventario" data-r="inventario"><span class="ico">▤</span>Inventario</a>
+      <a href="#/equipos" data-r="equipos"><span class="ico">⚙</span>Equipos</a>
+      <a href="#/fichas" data-r="fichas"><span class="ico">⎙</span>Fichas e informes</a>
+      <a href="#/config" data-r="config"><span class="ico">☰</span>Configuración</a>
+    </nav>
+    <div class="side-foot">
+      <div id="modeBadge" class="mode"></div>
+      <button id="btnLogout" class="link hidden">Cerrar sesión</button>
+    </div>
+  </aside>
+  <main class="main">
+    <header class="top no-print">
+      <button class="menu-btn" id="menuBtn" aria-label="Menú">☰</button>
+      <div class="search">
+        <input id="gsearch" type="search" placeholder="Buscar activo, serie, marca o código…" autocomplete="off">
+        <div id="gresults" class="gresults hidden"></div>
+      </div>
+    </header>
+    <section id="view" class="view"></section>
+  </main>
+</div>
+
+<div id="login" class="login hidden">
+  <form id="loginForm" class="login-card">
+    <div class="brand-mark big">PM</div>
+    <h1>Plan de Mantención</h1>
+    <p class="muted">Inicia sesión para continuar</p>
+    <label>Correo<input type="email" name="email" required autocomplete="username"></label>
+    <label>Contraseña<input type="password" name="password" required autocomplete="current-password"></label>
+    <button class="btn primary" type="submit">Entrar</button>
+    <p id="loginErr" class="err"></p>
+  </form>
+</div>
+
+<div id="modal" class="modal hidden"><div class="modal-card" id="modalCard"></div></div>
+<div id="toasts" class="toasts"></div>
+
+<script src="js/config.js"></script>
+<script src="js/db.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

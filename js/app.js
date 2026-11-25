@@ -1,0 +1,851 @@
+// =====================================================================
+// Plan de Mantención · aplicación (vanilla JS, sin compilación)
+// =====================================================================
+const C = window.APP_CONFIG || {};
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = v => v == null ? '' : String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const view = () => $('#view');
+
+// ---------- fechas
+const pad = n => String(n).padStart(2, '0');
+const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const fmtD = iso => { if (!iso) return '—'; const [y, m, d] = String(iso).slice(0, 10).split('-'); return `${d}-${m}-${y}`; };
+function addMonths(iso, n) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const t = new Date(y, m - 1 + n, 1);
+  const last = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();
+  t.setDate(Math.min(d, last));
+  return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
+}
+const daysTo = iso => Math.round((new Date(iso + 'T00:00:00') - new Date(todayISO() + 'T00:00:00')) / 86400000);
+const MESES = { Mensual: 1, Semestral: 6, Anual: 12, Bienal: 24 };
+const maxDate = arr => arr.reduce((m, x) => (!m || x.fecha > m) ? x.fecha : m, null);
+const money = v => v == null || v === '' ? '' : '$' + Number(v).toLocaleString('es-CL');
+const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+// ---------- índices y cálculos
+let IX = {};
+function reindex() {
+  const t = DB.t;
+  IX = { activo: {}, equipo: {}, eqBy: {}, mBy: {}, mByEq: {}, fBy: {}, calc: {} };
+  t.activos.forEach(a => { IX.activo[a.id] = a; IX.eqBy[a.id] = []; IX.mBy[a.id] = []; });
+  t.equipos.forEach(e => { IX.equipo[e.id] = e; (IX.eqBy[e.activo_id] = IX.eqBy[e.activo_id] || []).push(e); });
+  t.mantenciones.forEach(m => {
+    (IX.mBy[m.activo_id] = IX.mBy[m.activo_id] || []).push(m);
+    if (m.equipo_id) (IX.mByEq[m.equipo_id] = IX.mByEq[m.equipo_id] || []).push(m);
+  });
+  t.activos.forEach(a => { IX.calc[a.id] = calcActivo(a); });
+}
+function estadoDe(dias, sinRec) {
+  if (sinRec) return 'sin';
+  if (dias == null) return 'sinfecha';
+  if (dias < 0) return 'vencida';
+  if (dias <= (C.DIAS_POR_VENCER || 30)) return 'porvencer';
+  return 'aldia';
+}
+function calcActivo(a) {
+  const ms = IX.mBy[a.id] || [];
+  const prev = ms.filter(m => m.tipo !== 'Calibración');
+  const ult = maxDate(prev);
+  const ultM = ult ? prev.filter(m => m.fecha === ult).slice(-1)[0] : null;
+  const prox = ult ? addMonths(ult, MESES[a.frecuencia] || 12) : null;
+  const dias = prox ? daysTo(prox) : null;
+  const r = { ult, ultM, prox, dias, estado: estadoDe(dias, a.sin_recepcion) };
+  if (a.calibracion) {
+    const cal = ms.filter(m => m.tipo === 'Calibración');
+    r.ultCal = maxDate(cal);
+    r.proxCal = r.ultCal ? addMonths(r.ultCal, MESES[a.frecuencia_calib] || 12) : null;
+    r.diasCal = r.proxCal ? daysTo(r.proxCal) : null;
+    r.estadoCal = a.sin_recepcion ? 'sin' : (r.proxCal ? estadoDe(r.diasCal) : 'sinreg');
+  }
+  const eqs = IX.eqBy[a.id] || [];
+  const activoLevel = prev.filter(m => !m.equipo_id);
+  r.nEq = eqs.length;
+  r.eqAlDia = eqs.filter(e => {
+    const u = maxDate(activoLevel.concat((IX.mByEq[e.id] || []).filter(m => m.tipo !== 'Calibración')));
+    return u && daysTo(addMonths(u, MESES[a.frecuencia] || 12)) >= 0;
+  }).length;
+  return r;
+}
+const EST = {
+  vencida: ['Vencida', 'st-vencida'], porvencer: ['Por vencer', 'st-porvencer'], aldia: ['Al día', 'st-aldia'],
+  sin: ['Sin recepción', 'st-sin'], sinfecha: ['Sin registro', 'st-sin'], sinreg: ['Sin registro', 'st-sin']
+};
+const chip = e => `<span class="chip ${EST[e][1]}">${EST[e][0]}</span>`;
+const diasTxt = d => d == null ? '—' : (d < 0 ? `${d}` : `${d}`);
+const lugarNombre = c => { const l = DB.t.lugares.find(x => x.codigo === c); return l && l.nombre ? `${c} · ${l.nombre}` : (c || '—'); };
+const lugaresOrden = () => [...DB.t.lugares].sort((a, b) => (a.orden ?? 100) - (b.orden ?? 100) || a.codigo.localeCompare(b.codigo));
+const carreras = a => [a.carrera_ar && 'AR', a.carrera_en && 'EN', a.carrera_me && 'ME'].filter(Boolean);
+
+// ---------- UI utilidades
+function toast(msg, kind) {
+  const t = document.createElement('div'); t.className = 'toast ' + (kind || ''); t.textContent = msg;
+  $('#toasts').appendChild(t); setTimeout(() => t.remove(), kind === 'error' ? 6000 : 3000);
+}
+function openModal(html, onMount) {
+  $('#modalCard').innerHTML = html; $('#modal').classList.remove('hidden');
+  $$('[data-close]', $('#modalCard')).forEach(b => b.onclick = closeModal);
+  if (onMount) onMount($('#modalCard'));
+}
+function closeModal() { $('#modal').classList.add('hidden'); $('#modalCard').innerHTML = ''; }
+$('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+async function guard(fn) {
+  try { await fn(); } catch (e) { console.error(e); toast(e.message || 'Error inesperado', 'error'); }
+}
+function opts(list, sel, blank) {
+  return (blank !== undefined ? `<option value="">${esc(blank)}</option>` : '') +
+    list.map(o => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}" ${String(v) === String(sel ?? '') ? 'selected' : ''}>${esc(l)}</option>`; }).join('');
+}
+const lugarOpts = sel => opts(lugaresOrden().map(l => [l.codigo, l.nombre ? `${l.codigo} · ${l.nombre}` : l.codigo]), sel, '— Sin lugar —');
+function sortRows(rows, key, dir) {
+  return rows.sort((a, b) => {
+    let x = a[key], y = b[key];
+    if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
+    if (typeof x === 'string') return dir * x.localeCompare(y, 'es', { numeric: true });
+    return dir * (x - y);
+  });
+}
+function thSort(label, key, st, cls = '') {
+  const arrow = st.key === key ? (st.dir > 0 ? ' ▲' : ' ▼') : '';
+  return `<th class="sort ${cls}" data-sort="${key}">${label}${arrow}</th>`;
+}
+function bindSort(root, st, rerender) {
+  $$('th[data-sort]', root).forEach(th => th.onclick = () => {
+    const k = th.dataset.sort; st.dir = st.key === k ? -st.dir : 1; st.key = k; rerender();
+  });
+}
+
+// ---------- router
+const routes = {};
+function go(h) { location.hash = h; }
+async function render() {
+  const h = location.hash.replace(/^#\/?/, '') || 'panel';
+  const [name, ...args] = h.split('/').map(decodeURIComponent);
+  $$('.nav a').forEach(a => a.classList.toggle('on', a.dataset.r === name || (name === 'activo' && a.dataset.r === 'plan') || (name === 'equipo' && a.dataset.r === 'equipos') || (name === 'imprimir' && a.dataset.r === 'fichas')));
+  $('.side').classList.remove('open');
+  document.body.classList.toggle('printing', name === 'imprimir');
+  const fn = routes[name] || routes.panel;
+  window.scrollTo(0, 0);
+  await guard(() => fn(...args));
+}
+window.addEventListener('hashchange', render);
+
+// =====================================================================
+// PANEL
+// =====================================================================
+routes.panel = () => {
+  const A = DB.t.activos, cnt = { vencida: 0, porvencer: 0, aldia: 0, sin: 0, sinfecha: 0 };
+  A.forEach(a => cnt[IX.calc[a.id].estado]++);
+  const cal = A.filter(a => a.calibracion);
+  const calV = cal.filter(a => ['vencida', 'sinreg'].includes(IX.calc[a.id].estadoCal)).length;
+  const tot = A.length || 1;
+  const prox = A.map(a => ({ a, c: IX.calc[a.id] })).filter(x => x.c.dias != null && !x.a.sin_recepcion).sort((x, y) => x.c.dias - y.c.dias);
+  const venc = prox.filter(x => x.c.dias < 0).slice(0, 8);
+  const pv = prox.filter(x => x.c.dias >= 0 && x.c.dias <= (C.DIAS_POR_VENCER || 30)).slice(0, 8);
+  const calRows = cal.map(a => ({ a, c: IX.calc[a.id] })).sort((x, y) => (x.c.diasCal ?? -9999) - (y.c.diasCal ?? -9999)).slice(0, 8);
+  const row = x => `<tr class="click" data-go="#/activo/${esc(x.a.id)}"><td class="nm">${esc(x.a.nombre)}<div class="muted mono">${esc(x.a.id)} · ${esc(x.a.lugar || '')}</div></td><td class="c">${fmtD(x.c.prox)}</td><td class="num">${diasTxt(x.c.dias)}</td></tr>`;
+  const lugs = lugaresOrden().map(l => {
+    const as = A.filter(a => a.lugar === l.codigo); if (!as.length) return '';
+    const c = { vencida: 0, porvencer: 0, aldia: 0 }; as.forEach(a => { const e = IX.calc[a.id].estado; if (c[e] != null) c[e]++; });
+    const n = as.length;
+    return `<a class="lugrow" href="#/plan?lugar=${encodeURIComponent(l.codigo)}"><b>${esc(l.codigo)}</b>
+      <div class="bar"><span style="width:${c.aldia / n * 100}%;background:var(--ok)"></span><span style="width:${c.porvencer / n * 100}%;background:#e2a400"></span><span style="width:${c.vencida / n * 100}%;background:var(--bad)"></span></div>
+      <span class="muted num">${n} activos</span></a>`;
+  }).join('');
+  view().innerHTML = `
+  <div class="head"><div><h1 class="title">Panel</h1><p class="sub">Estado del plan de mantención al ${fmtD(todayISO())}</p></div>
+  <a class="btn primary" href="#/plan?estado=vencida">Ver vencidas</a></div>
+  <div class="kpis">
+    <a class="kpi" href="#/plan"><div class="n">${A.length}</div><div class="l">Activos</div></a>
+    <a class="kpi" href="#/equipos"><div class="n">${DB.t.equipos.length}</div><div class="l">Equipos</div></a>
+    <a class="kpi bad" href="#/plan?estado=vencida"><div class="n">${cnt.vencida}</div><div class="l">Mantenciones vencidas</div></a>
+    <a class="kpi warn" href="#/plan?estado=porvencer"><div class="n">${cnt.porvencer}</div><div class="l">Por vencer (${C.DIAS_POR_VENCER || 30} días)</div></a>
+    <a class="kpi ok" href="#/plan?estado=aldia"><div class="n">${cnt.aldia}</div><div class="l">Al día</div></a>
+    <a class="kpi bad" href="#/plan?cal=1"><div class="n">${calV}<span class="muted" style="font-size:15px"> / ${cal.length}</span></div><div class="l">Calibraciones vencidas o sin registro</div></a>
+  </div>
+  <div class="card" style="margin-bottom:16px">
+    <h2>Cumplimiento del plan</h2>
+    <div class="bar" style="height:14px"><span style="width:${cnt.aldia / tot * 100}%;background:var(--ok)"></span><span style="width:${cnt.porvencer / tot * 100}%;background:#e2a400"></span><span style="width:${cnt.vencida / tot * 100}%;background:var(--bad)"></span><span style="width:${(cnt.sin + cnt.sinfecha) / tot * 100}%;background:#c9ccc6"></span></div>
+    <div class="legend"><span><i class="dot" style="background:var(--ok)"></i>Al día ${cnt.aldia} (${Math.round(cnt.aldia / tot * 100)}%)</span><span><i class="dot" style="background:#e2a400"></i>Por vencer ${cnt.porvencer}</span><span><i class="dot" style="background:var(--bad)"></i>Vencidas ${cnt.vencida}</span><span><i class="dot" style="background:#c9ccc6"></i>Sin recepción o sin registro ${cnt.sin + cnt.sinfecha}</span></div>
+  </div>
+  <div class="grid g3">
+    <div class="card"><h2>Vencidas (más atrasadas)</h2>${venc.length ? `<table class="tbl"><thead><tr><th>Activo</th><th class="c">Venció</th><th class="num">Días</th></tr></thead><tbody>${venc.map(row).join('')}</tbody></table>` : '<div class="empty">Nada vencido 🎉</div>'}</div>
+    <div class="card"><h2>Próximas ${C.DIAS_POR_VENCER || 30} días</h2>${pv.length ? `<table class="tbl"><thead><tr><th>Activo</th><th class="c">Vence</th><th class="num">Días</th></tr></thead><tbody>${pv.map(row).join('')}</tbody></table>` : '<div class="empty">Sin mantenciones próximas</div>'}</div>
+    <div class="card"><h2>Calibraciones</h2>${calRows.length ? `<table class="tbl"><thead><tr><th>Activo</th><th class="c">Próxima</th><th>Estado</th></tr></thead><tbody>${calRows.map(x => `<tr class="click" data-go="#/activo/${esc(x.a.id)}"><td class="nm">${esc(x.a.nombre)}</td><td class="c">${fmtD(x.c.proxCal)}</td><td>${chip(x.c.estadoCal)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Ningún activo lleva calibración</div>'}</div>
+  </div>
+  <div class="card" style="margin-top:16px"><h2>Por lugar</h2>${lugs}</div>`;
+  bindGo(view());
+};
+function bindGo(root) { $$('[data-go]', root).forEach(el => el.onclick = e => { if (e.target.closest('button,a,input')) return; go(el.dataset.go); }); }
+function qparams() { const q = location.hash.split('?')[1] || ''; return Object.fromEntries(new URLSearchParams(q)); }
+
+// =====================================================================
+// PLAN DE MANTENCIÓN (por activo)
+// =====================================================================
+const planSt = { key: 'dias', dir: 1, q: '', lugar: '', estado: '', carrera: '', prio: '', cal: '' };
+routes.plan = () => {
+  const qp = qparams();
+  if (Object.keys(qp).length) { Object.assign(planSt, { q: '', lugar: '', estado: '', carrera: '', prio: '', cal: '' }, qp); history.replaceState(null, '', '#/plan'); }
+  view().innerHTML = `
+  <div class="head"><div><h1 class="title">Plan de mantención</h1><p class="sub">Un registro por activo. La próxima fecha se calcula con la última mantención y la frecuencia.</p></div>
+  <div class="toolbar" style="margin:0"><button class="btn" id="btnXls">Exportar Excel</button><a class="btn" href="#/imprimir/informe-plan">Imprimir</a><button class="btn primary" id="btnNewA">+ Nuevo activo</button></div></div>
+  <div class="toolbar">
+    <input type="search" id="fq" placeholder="Filtrar por nombre, ID o código" value="${esc(planSt.q)}">
+    <select id="flugar">${lugarOpts(planSt.lugar).replace('— Sin lugar —', 'Todos los lugares')}</select>
+    <select id="festado">${opts([['vencida', 'Vencidas'], ['porvencer', 'Por vencer'], ['aldia', 'Al día'], ['sin', 'Sin recepción'], ['sinfecha', 'Sin registro']], planSt.estado, 'Todos los estados')}</select>
+    <select id="fcarrera">${opts([['ar', 'Automatización y Robótica'], ['en', 'Energía'], ['me', 'Mecatrónica']], planSt.carrera, 'Todas las carreras')}</select>
+    <select id="fprio">${opts([['A', 'Prioridad A'], ['B', 'Prioridad B'], ['C', 'Prioridad C']], planSt.prio, 'Toda prioridad')}</select>
+    <select id="fcal">${opts([['1', 'Solo con calibración']], planSt.cal, 'Con y sin calibración')}</select>
+  </div>
+  <div id="planTbl"></div>`;
+  const bind = (id, k) => $(id).oninput = e => { planSt[k] = e.target.value; drawPlan(); };
+  bind('#fq', 'q'); bind('#flugar', 'lugar'); bind('#festado', 'estado'); bind('#fcarrera', 'carrera'); bind('#fprio', 'prio'); bind('#fcal', 'cal');
+  $('#btnNewA').onclick = () => activoForm();
+  $('#btnXls').onclick = () => guard(exportPlan);
+  drawPlan();
+};
+function planRows() {
+  const q = norm(planSt.q);
+  return DB.t.activos.filter(a => {
+    const c = IX.calc[a.id];
+    if (q && !norm(`${a.nombre} ${a.id} ${a.codigo_peoplesoft} ${a.especificacion}`).includes(q)) return false;
+    if (planSt.lugar && a.lugar !== planSt.lugar) return false;
+    if (planSt.estado && c.estado !== planSt.estado) return false;
+    if (planSt.carrera && !a['carrera_' + planSt.carrera]) return false;
+    if (planSt.prio && a.prioridad !== planSt.prio) return false;
+    if (planSt.cal && !a.calibracion) return false;
+    return true;
+  }).map(a => ({ ...a, ...IX.calc[a.id], _a: a }));
+}
+function drawPlan() {
+  const rows = sortRows(planRows(), planSt.key, planSt.dir);
+  const el = $('#planTbl');
+  el.innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr>
+    ${thSort('ID', 'id', planSt)}${thSort('Activo', 'nombre', planSt)}${thSort('Lugar', 'lugar', planSt)}${thSort('Frec.', 'frecuencia', planSt, 'hide-m')}${thSort('Prio.', 'prioridad', planSt, 'c hide-m')}
+    ${thSort('Última', 'ult', planSt, 'c')}${thSort('Próxima', 'prox', planSt, 'c')}${thSort('Días', 'dias', planSt, 'num')}<th>Estado</th><th class="hide-m">Calibración</th>${thSort('Equipos', 'nEq', planSt, 'c hide-m')}<th></th>
+  </tr></thead><tbody>
+  ${rows.map(r => `<tr class="click" data-go="#/activo/${esc(r.id)}">
+    <td class="mono">${esc(r.id)}</td>
+    <td><div class="nm">${esc(r.nombre)}</div><div class="spec">${carreras(r).map(x => `<span class="tag">${x}</span>`).join('')}${r.codigo_peoplesoft ? `<span class="mono">${esc(r.codigo_peoplesoft)}</span>` : ''}</div></td>
+    <td>${esc(r.lugar || '—')}</td><td class="hide-m">${esc(r.frecuencia || '')}</td><td class="c hide-m">${esc(r.prioridad || '')}</td>
+    <td class="c">${fmtD(r.ult)}</td><td class="c">${fmtD(r.prox)}</td><td class="num">${diasTxt(r.dias)}</td><td>${chip(r.estado)}</td>
+    <td class="hide-m">${r.calibracion ? `${chip(r.estadoCal)}<div class="muted" style="font-size:11.5px">${fmtD(r.proxCal)}</div>` : '<span class="muted">No aplica</span>'}</td>
+    <td class="c hide-m">${r.nEq ? `${r.eqAlDia}/${r.nEq}` : '0'}</td>
+    <td><button class="btn sm" data-reg="${esc(r.id)}">Registrar</button></td></tr>`).join('')}
+  </tbody></table>${rows.length ? '' : '<div class="empty">Sin resultados con estos filtros</div>'}</div>
+  <div class="count">${rows.length} de ${DB.t.activos.length} activos · "Equipos" = equipos al día / total</div>`;
+  bindSort(el, planSt, drawPlan); bindGo(el);
+  $$('[data-reg]', el).forEach(b => b.onclick = () => mantForm({ activoId: b.dataset.reg }));
+}
+
+// =====================================================================
+// INVENTARIO (por activo, sectorizado por lugar)
+// =====================================================================
+const invSt = { tab: '', q: '', key: 'nombre', dir: 1 };
+routes.inventario = () => {
+  const L = lugaresOrden().filter(l => DB.t.equipos.some(e => e.lugar === l.codigo) || DB.t.activos.some(a => a.lugar === l.codigo));
+  const total = DB.t.equipos.length;
+  view().innerHTML = `
+  <div class="head"><div><h1 class="title">Inventario de activos</h1><p class="sub">Cantidad de equipos por activo. El inventario por lugar cuenta los equipos según su ubicación.</p></div>
+  <div class="toolbar" style="margin:0"><button class="btn" id="btnXls">Exportar Excel (general y por lugar)</button><a class="btn" href="#/imprimir/informe-inventario/${encodeURIComponent(invSt.tab)}">Imprimir</a></div></div>
+  <div class="tabs" id="invTabs"><button data-t="" class="${invSt.tab === '' ? 'on' : ''}">General<span class="cnt">${total}</span></button>
+  ${L.map(l => `<button data-t="${esc(l.codigo)}" class="${invSt.tab === l.codigo ? 'on' : ''}">${esc(l.codigo)}<span class="cnt">${DB.t.equipos.filter(e => e.lugar === l.codigo).length}</span></button>`).join('')}</div>
+  <div class="toolbar"><input type="search" id="iq" placeholder="Filtrar activos" value="${esc(invSt.q)}"></div>
+  <div id="invTbl"></div>`;
+  $$('#invTabs button').forEach(b => b.onclick = () => { invSt.tab = b.dataset.t; routes.inventario(); });
+  $('#iq').oninput = e => { invSt.q = e.target.value; drawInv(); };
+  $('#btnXls').onclick = () => guard(exportInventario);
+  drawInv();
+};
+function invRows(lugar) {
+  const q = norm(invSt.q);
+  return DB.t.activos.map(a => {
+    const eqs = (IX.eqBy[a.id] || []).filter(e => !lugar || e.lugar === lugar);
+    const st = s => eqs.filter(e => e.estado === s).length;
+    return { id: a.id, nombre: a.nombre, especificacion: a.especificacion, lugar: a.lugar, codigo: a.codigo_peoplesoft, cant: eqs.length,
+      estandar: a.cantidad_estandar, necesaria: a.cantidad_necesaria, bueno: st('Bueno'), rep: st('Reparable'), malo: st('Malo'), baja: st('Dado de baja'),
+      valor: a.valor_unitario_uf, _a: a };
+  }).filter(r => (lugar ? r.cant > 0 : true) && (!q || norm(`${r.nombre} ${r.id} ${r.codigo}`).includes(q)));
+}
+function drawInv() {
+  const rows = sortRows(invRows(invSt.tab), invSt.key, invSt.dir);
+  const el = $('#invTbl');
+  const sum = k => rows.reduce((s, r) => s + (Number(r[k]) || 0), 0);
+  el.innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr>
+   ${thSort('ID', 'id', invSt)}${thSort('Activo', 'nombre', invSt)}<th class="hide-m">Especificación técnica</th>${invSt.tab ? '' : thSort('Lugar', 'lugar', invSt)}
+   ${thSort('Cantidad', 'cant', invSt, 'num')}${thSort('Estándar', 'estandar', invSt, 'num hide-m')}<th class="num">Bueno</th><th class="num">Reparable</th><th class="num">Malo</th>${thSort('Valor unit. UF', 'valor', invSt, 'num hide-m')}
+  </tr></thead><tbody>
+  ${rows.map(r => `<tr class="click" data-go="#/activo/${esc(r.id)}"><td class="mono">${esc(r.id)}</td><td class="nm">${esc(r.nombre)}</td><td class="spec hide-m">${esc((r.especificacion || '').slice(0, 140))}</td>
+   ${invSt.tab ? '' : `<td>${esc(r.lugar || '—')}</td>`}<td class="num"><b>${r.cant}</b></td><td class="num hide-m">${r.estandar ?? ''}</td>
+   <td class="num">${r.bueno || ''}</td><td class="num">${r.rep || ''}</td><td class="num">${r.malo || ''}</td><td class="num hide-m">${r.valor != null ? Number(r.valor).toLocaleString('es-CL', { maximumFractionDigits: 2 }) : ''}</td></tr>`).join('')}
+  </tbody><tfoot><tr><td></td><td class="nm">Total</td><td class="hide-m"></td>${invSt.tab ? '' : '<td></td>'}<td class="num"><b>${sum('cant')}</b></td><td class="num hide-m">${sum('estandar')}</td><td class="num">${sum('bueno')}</td><td class="num">${sum('rep')}</td><td class="num">${sum('malo')}</td><td class="hide-m"></td></tr></tfoot></table></div>
+  <div class="count">${rows.length} activos${invSt.tab ? ' con equipos en ' + esc(lugarNombre(invSt.tab)) : ''}</div>`;
+  bindSort(el, invSt, drawInv); bindGo(el);
+}
+
+// =====================================================================
+// EQUIPOS (unidades)
+// =====================================================================
+const eqSt = { q: '', lugar: '', estado: '', datos: '', key: 'id', dir: 1, limit: 200 };
+routes.equipos = () => {
+  view().innerHTML = `
+  <div class="head"><div><h1 class="title">Equipos</h1><p class="sub">Cada equipo físico con su ficha. Busca por serie, marca, modelo o código.</p></div></div>
+  <div class="toolbar">
+    <input type="search" id="eq" placeholder="Serie, marca, modelo, código o activo" value="${esc(eqSt.q)}">
+    <select id="el">${lugarOpts(eqSt.lugar).replace('— Sin lugar —', 'Todos los lugares')}</select>
+    <select id="ee">${opts(['Bueno', 'Reparable', 'Malo', 'Dado de baja'], eqSt.estado, 'Todos los estados')}</select>
+    <select id="ed">${opts([['falta', 'Faltan datos (marca/modelo/serie)'], ['ok', 'Con datos completos']], eqSt.datos, 'Todos')}</select>
+  </div><div id="eqTbl"></div>`;
+  const bind = (id, k) => $(id).oninput = e => { eqSt[k] = e.target.value; eqSt.limit = 200; drawEq(); };
+  bind('#eq', 'q'); bind('#el', 'lugar'); bind('#ee', 'estado'); bind('#ed', 'datos');
+  drawEq();
+};
+function drawEq() {
+  const q = norm(eqSt.q);
+  let rows = DB.t.equipos.map(e => ({ ...e, activo: (IX.activo[e.activo_id] || {}).nombre })).filter(e => {
+    if (q && !norm(`${e.id} ${e.activo} ${e.marca} ${e.modelo} ${e.serie} ${e.codigo_inventario}`).includes(q)) return false;
+    if (eqSt.lugar && e.lugar !== eqSt.lugar) return false;
+    if (eqSt.estado && e.estado !== eqSt.estado) return false;
+    const full = e.marca && e.modelo && e.serie;
+    if (eqSt.datos === 'falta' && full) return false;
+    if (eqSt.datos === 'ok' && !full) return false;
+    return true;
+  });
+  rows = sortRows(rows, eqSt.key, eqSt.dir);
+  const el = $('#eqTbl'), shown = rows.slice(0, eqSt.limit);
+  el.innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr>
+   ${thSort('ID', 'id', eqSt)}${thSort('Activo', 'activo', eqSt)}${thSort('Marca', 'marca', eqSt)}${thSort('Modelo', 'modelo', eqSt)}${thSort('Serie', 'serie', eqSt)}
+   ${thSort('Código', 'codigo_inventario', eqSt, 'hide-m')}${thSort('Lugar', 'lugar', eqSt)}${thSort('Estado', 'estado', eqSt, 'hide-m')}</tr></thead><tbody>
+   ${shown.map(e => `<tr class="click" data-go="#/equipo/${esc(e.id)}"><td class="mono">${esc(e.id)}</td><td class="nm">${esc(e.activo)}</td>
+   <td>${esc(e.marca || '—')}</td><td>${esc(e.modelo || '—')}</td><td class="mono">${esc(e.serie || '—')}</td><td class="mono hide-m">${esc(e.codigo_inventario || '')}</td><td>${esc(e.lugar || '—')}</td><td class="hide-m">${esc(e.estado || '')}</td></tr>`).join('')}
+  </tbody></table>${rows.length ? '' : '<div class="empty">Sin resultados</div>'}</div>
+  <div class="count">Mostrando ${shown.length} de ${rows.length} equipos ${rows.length > shown.length ? '<button class="btn sm" id="more">Mostrar más</button>' : ''}</div>`;
+  bindSort(el, eqSt, drawEq); bindGo(el);
+  if ($('#more')) $('#more').onclick = () => { eqSt.limit += 400; drawEq(); };
+}
+
+// =====================================================================
+// DETALLE DE ACTIVO
+// =====================================================================
+routes.activo = id => {
+  const a = IX.activo[id]; if (!a) { view().innerHTML = '<div class="empty">Activo no encontrado</div>'; return; }
+  const c = IX.calc[id], eqs = IX.eqBy[id] || [];
+  const ms = [...(IX.mBy[id] || [])].sort((x, y) => y.fecha.localeCompare(x.fecha));
+  view().innerHTML = `
+  <div class="crumb"><a href="#/plan">Plan de mantención</a> / ${esc(a.id)}</div>
+  <div class="head"><div><h1 class="title">${esc(a.nombre)}</h1><p class="sub">${esc(lugarNombre(a.lugar))} · ${carreras(a).map(x => `<span class="tag">${x}</span>`).join('') || 'sin carrera asignada'} ${a.calibracion ? '<span class="tag cal">Calibración</span>' : ''}</p></div>
+  <div class="toolbar" style="margin:0"><button class="btn" id="btnEdit">Editar activo</button><a class="btn" href="#/imprimir/activo/${esc(id)}">Imprimir fichas (${eqs.length})</a><button class="btn primary" id="btnReg">Registrar mantención</button></div></div>
+  <div class="grid g2">
+    <div class="card"><h2>Estado</h2>
+      <div class="stat">
+        <div><span class="muted">Mantención</span><b>${chip(c.estado)}</b></div>
+        <div><span class="muted">Última</span><b>${fmtD(c.ult)}</b></div>
+        <div><span class="muted">Próxima</span><b>${fmtD(c.prox)}</b></div>
+        <div><span class="muted">Días restantes</span><b>${diasTxt(c.dias)}</b></div>
+        <div><span class="muted">Equipos al día</span><b>${c.eqAlDia} / ${c.nEq}</b></div>
+      </div>
+      ${a.calibracion ? `<div class="stat" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+        <div><span class="muted">Calibración</span><b>${chip(c.estadoCal)}</b></div><div><span class="muted">Última</span><b>${fmtD(c.ultCal)}</b></div>
+        <div><span class="muted">Próxima</span><b>${fmtD(c.proxCal)}</b></div><div><span class="muted">Frecuencia</span><b>${esc(a.frecuencia_calib || 'Anual')}</b></div></div>` : ''}
+    </div>
+    <div class="card"><h2>Datos del activo</h2><dl class="dl">
+      <dt>ID</dt><dd class="mono">${esc(a.id)}</dd>
+      <dt>Código PeopleSoft</dt><dd class="mono">${esc(a.codigo_peoplesoft || '—')}</dd>
+      <dt>Frecuencia / prioridad</dt><dd>${esc(a.frecuencia || '—')} · ${esc(a.prioridad || '—')}</dd>
+      <dt>Instructivo</dt><dd>${esc(a.instructivo || '—')}</dd>
+      <dt>Cantidad estándar</dt><dd>${a.cantidad_estandar ?? '—'} ${a.cantidad_necesaria != null ? `· necesaria ${a.cantidad_necesaria}` : ''}</dd>
+      <dt>Especificación</dt><dd>${esc(a.especificacion || '—')}</dd>
+      ${a.asignaturas ? `<dt>Asignaturas</dt><dd style="white-space:pre-line">${esc(a.asignaturas)}</dd>` : ''}
+      ${a.observaciones ? `<dt>Observaciones</dt><dd>${esc(a.observaciones)}</dd>` : ''}
+    </dl></div>
+  </div>
+  <div class="card" style="margin-top:16px"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">Equipos (${eqs.length})</h2><button class="btn sm" id="btnNewE">+ Agregar equipo</button></div>
+    ${eqs.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>ID</th><th>Marca</th><th>Modelo</th><th>Serie</th><th class="hide-m">Código</th><th>Lugar</th><th>Estado</th><th class="c">Última mant.</th></tr></thead><tbody>
+    ${eqs.map(e => { const u = ultEquipo(e); return `<tr class="click" data-go="#/equipo/${esc(e.id)}"><td class="mono">${esc(e.id)}</td><td>${esc(e.marca || '—')}</td><td>${esc(e.modelo || '—')}</td><td class="mono">${esc(e.serie || '—')}</td><td class="mono hide-m">${esc(e.codigo_inventario || '')}</td><td>${esc(e.lugar || '—')}</td><td>${esc(e.estado || '')}</td><td class="c">${fmtD(u)}</td></tr>`; }).join('')}
+    </tbody></table></div>` : '<div class="empty">Este activo no tiene equipos registrados</div>'}
+  </div>
+  <div class="card" style="margin-top:16px"><h2>Historial de mantenciones (${ms.length})</h2>${mantTable(ms, true)}</div>
+  <div class="card" style="margin-top:16px"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">Archivos del activo</h2><button class="btn sm" data-up="activo">+ Subir archivo</button></div><div id="files" class="files"></div></div>`;
+  $('#btnEdit').onclick = () => activoForm(a);
+  $('#btnReg').onclick = () => mantForm({ activoId: id });
+  $('#btnNewE').onclick = () => equipoForm(null, id);
+  bindGo(view()); bindMant(view());
+  drawFiles({ activo_id: id, equipo_id: null });
+};
+function ultEquipo(e) {
+  const a = IX.activo[e.activo_id];
+  const list = (IX.mBy[e.activo_id] || []).filter(m => m.tipo !== 'Calibración' && (!m.equipo_id || m.equipo_id === e.id));
+  return maxDate(list);
+}
+function mantTable(ms, showEq) {
+  if (!ms.length) return '<div class="empty">Sin mantenciones registradas</div>';
+  return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th class="c">Fecha</th><th>Tipo</th>${showEq ? '<th>Equipo</th>' : ''}<th>Descripción</th><th class="hide-m">Realizada por</th><th class="hide-m">Empresa</th><th class="hide-m">OC</th><th class="num hide-m">Costo</th><th></th></tr></thead><tbody>
+  ${ms.map(m => `<tr><td class="c">${fmtD(m.fecha)}</td><td><span class="tag ${m.tipo === 'Calibración' ? 'cal' : ''}">${esc(m.tipo)}</span></td>
+   ${showEq ? `<td class="mono">${m.equipo_id ? `<a href="#/equipo/${esc(m.equipo_id)}">${esc(m.equipo_id)}</a>` : '<span class="muted">Todo el activo</span>'}</td>` : ''}
+   <td class="spec" style="color:var(--ink);white-space:pre-line">${esc(shortDesc(m.descripcion))}</td><td class="hide-m">${esc(m.realizada_por || '')}</td><td class="hide-m">${esc(m.empresa || '')}</td><td class="hide-m mono">${esc(m.orden_compra || '')}</td><td class="num hide-m">${money(m.costo)}</td>
+   <td style="white-space:nowrap">${m.certificado_path ? `<button class="btn sm" data-cert="${esc(m.certificado_path)}">Certificado</button> ` : ''}<button class="btn sm" data-editm="${m.id}">Editar</button></td></tr>`).join('')}
+  </tbody></table></div>`;
+}
+function shortDesc(d) {
+  if (!d) return '';
+  const chk = DB.cfg('checklist');
+  if (chk && d.trim() === chk.trim()) return 'Mantención preventiva con checklist (REV-A, REV-B, REV-C, PRFG)';
+  return d.length > 220 ? d.slice(0, 220) + '…' : d;
+}
+function bindMant(root) {
+  $$('[data-editm]', root).forEach(b => b.onclick = () => { const m = DB.t.mantenciones.find(x => String(x.id) === b.dataset.editm); mantForm({ activoId: m.activo_id, edit: m }); });
+  $$('[data-cert]', root).forEach(b => b.onclick = () => guard(async () => { const u = await DB.fileUrl(b.dataset.cert); if (u) window.open(u, '_blank'); else toast('No se encontró el archivo', 'error'); }));
+}
+
+// =====================================================================
+// DETALLE DE EQUIPO
+// =====================================================================
+routes.equipo = id => {
+  const e = IX.equipo[id]; if (!e) { view().innerHTML = '<div class="empty">Equipo no encontrado</div>'; return; }
+  const a = IX.activo[e.activo_id] || {};
+  const ms = mantDeEquipo(e).sort((x, y) => y.fecha.localeCompare(x.fecha));
+  view().innerHTML = `
+  <div class="crumb"><a href="#/equipos">Equipos</a> / <a href="#/activo/${esc(a.id)}">${esc(a.nombre)}</a> / ${esc(e.id)}</div>
+  <div class="head"><div><h1 class="title">${esc(a.nombre)} <span class="muted mono" style="font-size:15px">${esc(e.id)}</span></h1>
+  <p class="sub">${esc([e.marca, e.modelo].filter(Boolean).join(' ') || 'Marca y modelo sin registrar')} · Serie ${esc(e.serie || '—')}</p></div>
+  <div class="toolbar" style="margin:0"><button class="btn" id="btnEdit">Editar</button><a class="btn" href="#/imprimir/equipo/${esc(id)}">Ver / imprimir ficha</a><button class="btn primary" id="btnReg">Registrar mantención</button></div></div>
+  <div class="grid g2">
+    <div class="card"><h2>Ficha del equipo</h2><dl class="dl">
+      <dt>Activo</dt><dd><a href="#/activo/${esc(a.id)}">${esc(a.nombre)}</a></dd>
+      <dt>Marca / modelo</dt><dd>${esc(e.marca || '—')} · ${esc(e.modelo || '—')}</dd>
+      <dt>N° de serie</dt><dd class="mono">${esc(e.serie || '—')}</dd>
+      <dt>Código inventario</dt><dd class="mono">${esc(e.codigo_inventario || '—')}</dd>
+      <dt>Código proyecto</dt><dd class="mono">${esc(e.codigo_proyecto || '—')}</dd>
+      <dt>${esc(DB.cfg('etiqueta_fecha') || 'Fecha de llegada')}</dt><dd>${fmtD(e.fecha_llegada)}</dd>
+      <dt>Lugar</dt><dd>${esc(lugarNombre(e.lugar))}</dd>
+      <dt>Estado</dt><dd>${esc(e.estado || '—')}</dd>
+      <dt>Período calibración</dt><dd>${a.calibracion ? esc(a.frecuencia_calib || 'Anual') : 'No aplica'}</dd>
+      ${e.observaciones ? `<dt>Observaciones</dt><dd>${esc(e.observaciones)}</dd>` : ''}
+    </dl></div>
+    <div class="card"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">Archivos (fotos, datasheet, certificados)</h2><button class="btn sm" data-up="equipo">+ Subir</button></div><div id="files" class="files"></div></div>
+  </div>
+  <div class="card" style="margin-top:16px"><h2>Mantenciones y calibraciones (${ms.length})</h2>
+   <p class="muted" style="margin-top:-6px">Incluye las registradas a este equipo y las registradas a todo el activo.</p>${mantTable(ms, true)}</div>`;
+  $('#btnEdit').onclick = () => equipoForm(e);
+  $('#btnReg').onclick = () => mantForm({ activoId: e.activo_id, equipoId: id });
+  bindMant(view());
+  drawFiles({ activo_id: e.activo_id, equipo_id: id });
+};
+const mantDeEquipo = e => (IX.mBy[e.activo_id] || []).filter(m => !m.equipo_id || m.equipo_id === e.id);
+
+// ---------- archivos
+async function drawFiles(scope) {
+  const box = $('#files');
+  const list = DB.t.archivos.filter(f => scope.equipo_id ? f.equipo_id === scope.equipo_id : (f.activo_id === scope.activo_id && !f.equipo_id));
+  box.innerHTML = list.length ? list.map(f => `<div class="file"><span class="tag">${esc(f.tipo)}</span><a href="#" data-open="${esc(f.path)}">${esc(f.nombre)}</a><button class="btn sm danger" data-del="${f.id}">Quitar</button></div>`).join('')
+    : '<div class="muted">Sin archivos. Sube fotos, datasheets, manuales o certificados.</div>';
+  $$('[data-open]', box).forEach(a => a.onclick = ev => { ev.preventDefault(); guard(async () => { const u = await DB.fileUrl(a.dataset.open); if (!u) return toast('Archivo no disponible', 'error'); const w = window.open(); w.document.write(`<iframe src="${u}" style="border:0;width:100%;height:100%"></iframe>`); }); });
+  $$('[data-del]', box).forEach(b => b.onclick = () => guard(async () => {
+    if (!confirm('¿Quitar este archivo? No se puede deshacer.')) return;
+    const f = DB.t.archivos.find(x => String(x.id) === b.dataset.del);
+    await DB.removeFile(f.path); await DB.remove('archivos', f.id); reindex(); drawFiles(scope); toast('Archivo quitado');
+  }));
+  const up = $('[data-up]'); if (up) up.onclick = () => openModal(`<h2>Subir archivo</h2><div class="form">
+    <label>Tipo<select name="tipo">${opts(['Foto', 'Datasheet', 'Manual', 'Certificado', 'Otro'])}</select></label>
+    <label>Archivo<input type="file" name="file" required></label></div>
+    <div class="form-actions"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="okUp">Subir</button></div>`, card => {
+      $('#okUp', card).onclick = () => guard(async () => {
+        const file = $('[name=file]', card).files[0]; if (!file) return toast('Elige un archivo', 'error');
+        $('#okUp', card).disabled = true;
+        const path = await DB.uploadFile(file, scope.equipo_id || scope.activo_id);
+        await DB.insert('archivos', { activo_id: scope.activo_id, equipo_id: scope.equipo_id, tipo: $('[name=tipo]', card).value, nombre: file.name, path });
+        closeModal(); reindex(); drawFiles(scope); toast('Archivo subido');
+      });
+    });
+}
+
+// =====================================================================
+// FORMULARIOS
+// =====================================================================
+function activoForm(a) {
+  const nuevo = !a; a = a || { frecuencia: 'Anual', frecuencia_calib: 'Anual' };
+  openModal(`<h2>${nuevo ? 'Nuevo activo' : 'Editar activo ' + esc(a.id)}</h2>
+  <form class="form" id="f">
+    <label class="full">Nombre del activo<input name="nombre" required value="${esc(a.nombre)}"></label>
+    <label class="full">Especificación técnica<textarea name="especificacion">${esc(a.especificacion)}</textarea></label>
+    <label>Código PeopleSoft<input name="codigo_peoplesoft" value="${esc(a.codigo_peoplesoft)}"></label>
+    <label>Lugar<select name="lugar">${lugarOpts(a.lugar)}</select></label>
+    <label>Frecuencia de mantención<select name="frecuencia">${opts(['Semestral', 'Anual', 'Mensual'], a.frecuencia)}</select></label>
+    <label>Prioridad<select name="prioridad">${opts(['A', 'B', 'C'], a.prioridad, '—')}</select></label>
+    <label>Instructivo<input name="instructivo" value="${esc(a.instructivo)}" list="instrList"><datalist id="instrList">${opts(['Area Energía', 'Area Automatización y Robótica', 'Area Mecánica (Mecatrónica)', 'No incluido en instructivo'])}</datalist></label>
+    <label>Frecuencia de calibración<select name="frecuencia_calib">${opts(['Semestral', 'Anual', 'Bienal'], a.frecuencia_calib)}</select></label>
+    <div class="full checks"><label><input type="checkbox" name="calibracion" ${a.calibracion ? 'checked' : ''}> Lleva calibración</label>
+      <label><input type="checkbox" name="carrera_ar" ${a.carrera_ar ? 'checked' : ''}> Automatización y Robótica</label>
+      <label><input type="checkbox" name="carrera_en" ${a.carrera_en ? 'checked' : ''}> Energía</label>
+      <label><input type="checkbox" name="carrera_me" ${a.carrera_me ? 'checked' : ''}> Mecatrónica</label>
+      <label><input type="checkbox" name="sin_recepcion" ${a.sin_recepcion ? 'checked' : ''}> Sin recepción</label></div>
+    <label>Cantidad estándar<input type="number" name="cantidad_estandar" value="${a.cantidad_estandar ?? ''}"></label>
+    <label>Cantidad necesaria<input type="number" name="cantidad_necesaria" value="${a.cantidad_necesaria ?? ''}"></label>
+    <label>Valor unitario (UF c/IVA)<input type="number" step="0.01" name="valor_unitario_uf" value="${a.valor_unitario_uf ?? ''}"></label>
+    ${nuevo ? '<label>Crear equipos (cantidad)<input type="number" name="_n" value="1" min="0"></label>' : '<span></span>'}
+    <label class="full">Asignaturas<textarea name="asignaturas" style="min-height:50px">${esc(a.asignaturas)}</textarea></label>
+    <label class="full">Observaciones<textarea name="observaciones" style="min-height:50px">${esc(a.observaciones)}</textarea></label>
+  </form>
+  <div class="form-actions">${nuevo ? '' : '<button class="btn danger" id="del" style="margin-right:auto">Eliminar activo</button>'}<button class="btn" data-close>Cancelar</button><button class="btn primary" id="ok">Guardar</button></div>`, card => {
+    $('#ok', card).onclick = () => guard(async () => {
+      const f = $('#f', card); if (!f.reportValidity()) return;
+      const fd = new FormData(f), r = {};
+      ['nombre', 'especificacion', 'codigo_peoplesoft', 'lugar', 'frecuencia', 'prioridad', 'instructivo', 'frecuencia_calib', 'asignaturas', 'observaciones'].forEach(k => r[k] = (fd.get(k) || '').trim() || null);
+      ['calibracion', 'carrera_ar', 'carrera_en', 'carrera_me', 'sin_recepcion'].forEach(k => r[k] = fd.get(k) === 'on');
+      ['cantidad_estandar', 'cantidad_necesaria', 'valor_unitario_uf'].forEach(k => r[k] = fd.get(k) === '' ? null : Number(fd.get(k)));
+      if (nuevo) {
+        const n = Math.max(0, ...DB.t.activos.map(x => parseInt(String(x.id).replace(/\D/g, '')) || 0)) + 1;
+        r.id = 'A-' + String(n).padStart(3, '0');
+        await DB.insert('activos', r);
+        const k = parseInt(fd.get('_n')) || 0;
+        if (k) await DB.insert('equipos', Array.from({ length: k }, (_, i) => ({ id: `${r.id}-${String(i + 1).padStart(2, '0')}`, activo_id: r.id, lugar: r.lugar, estado: 'Bueno' })));
+        closeModal(); reindex(); toast('Activo creado'); go('#/activo/' + r.id);
+      } else {
+        await DB.update('activos', a.id, r); closeModal(); reindex(); toast('Activo actualizado'); render();
+      }
+    });
+    if (!nuevo) $('#del', card).onclick = () => guard(async () => {
+      if (!confirm(`¿Eliminar el activo "${a.nombre}" con sus ${(IX.eqBy[a.id] || []).length} equipos y todo su historial? No se puede deshacer.`)) return;
+      await DB.remove('activos', a.id); closeModal(); reindex(); toast('Activo eliminado'); go('#/plan');
+    });
+  });
+}
+
+function equipoForm(e, activoId) {
+  const nuevo = !e; const a = IX.activo[nuevo ? activoId : e.activo_id];
+  e = e || { activo_id: activoId, lugar: a.lugar, estado: 'Bueno' };
+  openModal(`<h2>${nuevo ? 'Agregar equipo a ' + esc(a.nombre) : 'Editar equipo ' + esc(e.id)}</h2>
+  <form class="form" id="f">
+    <label>Marca<input name="marca" value="${esc(e.marca)}"></label>
+    <label>Modelo<input name="modelo" value="${esc(e.modelo)}"></label>
+    <label>N° de serie<input name="serie" value="${esc(e.serie)}"></label>
+    <label>Código inventario (PeopleSoft u otro)<input name="codigo_inventario" value="${esc(e.codigo_inventario)}"></label>
+    <label>Código proyecto<input name="codigo_proyecto" value="${esc(e.codigo_proyecto)}"></label>
+    <label>${esc(DB.cfg('etiqueta_fecha') || 'Fecha de llegada')}<input type="date" name="fecha_llegada" value="${esc(e.fecha_llegada || '')}"></label>
+    <label>Lugar<select name="lugar">${lugarOpts(e.lugar)}</select></label>
+    <label>Estado<select name="estado">${opts(['Bueno', 'Reparable', 'Malo', 'Dado de baja'], e.estado)}</select></label>
+    ${nuevo ? '' : `<label class="full">Activo al que pertenece<select name="activo_id">${opts(DB.t.activos.map(x => [x.id, `${x.id} · ${x.nombre}`]), e.activo_id)}</select></label>`}
+    <label class="full">Observaciones<textarea name="observaciones" style="min-height:50px">${esc(e.observaciones)}</textarea></label>
+  </form>
+  <div class="form-actions">${nuevo ? '' : '<button class="btn danger" id="del" style="margin-right:auto">Eliminar equipo</button>'}<button class="btn" data-close>Cancelar</button><button class="btn primary" id="ok">Guardar</button></div>`, card => {
+    $('#ok', card).onclick = () => guard(async () => {
+      const fd = new FormData($('#f', card)), r = {};
+      ['marca', 'modelo', 'serie', 'codigo_inventario', 'codigo_proyecto', 'fecha_llegada', 'lugar', 'estado', 'observaciones'].forEach(k => r[k] = (fd.get(k) || '').trim() || null);
+      if (nuevo) {
+        const ex = IX.eqBy[a.id] || [];
+        const n = Math.max(0, ...ex.map(x => parseInt(String(x.id).split('-').pop()) || 0)) + 1;
+        r.id = `${a.id}-${String(n).padStart(2, '0')}`; r.activo_id = a.id;
+        await DB.insert('equipos', r); closeModal(); reindex(); toast('Equipo agregado'); go('#/equipo/' + r.id);
+      } else {
+        const nuevoActivo = fd.get('activo_id');
+        if (nuevoActivo && nuevoActivo !== e.activo_id) {
+          r.activo_id = nuevoActivo;
+          const ex = IX.eqBy[nuevoActivo] || [];
+          r.id = `${nuevoActivo}-${String(Math.max(0, ...ex.map(x => parseInt(String(x.id).split('-').pop()) || 0)) + 1).padStart(2, '0')}`;
+          // mover también su historial propio
+          for (const m of (IX.mByEq[e.id] || [])) await DB.update('mantenciones', m.id, { activo_id: nuevoActivo });
+        }
+        await DB.update('equipos', e.id, r); closeModal(); reindex(); toast('Equipo actualizado');
+        if (r.id && r.id !== e.id) go('#/equipo/' + r.id); else render();
+      }
+    });
+    if (!nuevo) $('#del', card).onclick = () => guard(async () => {
+      if (!confirm(`¿Eliminar el equipo ${e.id} y su historial propio? Si solo salió de uso, mejor cambia su estado a "Dado de baja".`)) return;
+      const aid = e.activo_id; await DB.remove('equipos', e.id); closeModal(); reindex(); toast('Equipo eliminado'); go('#/activo/' + aid);
+    });
+  });
+}
+
+const PLANTILLAS = () => ({
+  checklist: DB.cfg('checklist') || 'Inspección realizada-Mantención Preventiva',
+  calibracion: 'Ajuste y calibración de equipo con entrega de certificado propio.',
+  correctiva: 'Mantención Correctiva\n' + (DB.cfg('checklist') || '').split('\n').slice(1).join('\n'),
+  libre: ''
+});
+function mantForm({ activoId, equipoId, edit }) {
+  const a = IX.activo[activoId], eqs = IX.eqBy[activoId] || [];
+  const m = edit || { fecha: todayISO(), tipo: 'Preventiva', realizada_por: DB.cfg('responsable') || '', empresa: 'INTERNO' };
+  const P = PLANTILLAS();
+  const plantillaIni = edit ? (Object.keys(P).find(k => P[k] && P[k].trim() === (m.descripcion || '').trim()) || 'libre') : 'checklist';
+  let scope = edit ? (edit.equipo_id ? 'one' : 'activo') : (equipoId ? 'one' : 'all');
+  openModal(`<h2>${edit ? 'Editar mantención' : 'Registrar mantención'}</h2>
+  <p class="muted" style="margin-top:-8px">${esc(a.id)} · ${esc(a.nombre)}${equipoId ? ` · equipo ${esc(equipoId)}` : ''}</p>
+  <form class="form" id="f">
+    <label>Fecha<input type="date" name="fecha" required value="${esc(m.fecha)}"></label>
+    <label>Tipo<div class="seg" id="seg">${['Preventiva', 'Correctiva', 'Calibración'].map(t => `<button type="button" data-t="${t}" class="${m.tipo === t ? 'on' : ''}">${t}</button>`).join('')}</div></label>
+    <label class="full">Plantilla de descripción<select name="plantilla">${opts([['checklist', 'Preventiva con checklist (REV-A, REV-B, REV-C, PRFG)'], ['correctiva', 'Correctiva con checklist'], ['calibracion', 'Ajuste y calibración con certificado'], ['libre', 'Texto libre']], plantillaIni)}</select></label>
+    <label class="full">Descripción de la actividad<textarea name="descripcion" style="min-height:120px">${esc(edit ? m.descripcion : P.checklist)}</textarea></label>
+    <label>Realizada por<input name="realizada_por" value="${esc(m.realizada_por)}" list="porList"><datalist id="porList">${opts([DB.cfg('responsable') || '', 'Servicio técnico externo', 'Alumno ayudante'].filter(Boolean))}</datalist></label>
+    <label>Empresa<input name="empresa" value="${esc(m.empresa)}"></label>
+    <label>Orden de compra<input name="orden_compra" value="${esc(m.orden_compra)}"></label>
+    <label>Costo ($)<input type="number" name="costo" value="${m.costo ?? ''}"></label>
+    <label class="full" id="certBox">Certificado (PDF o imagen)${m.certificado_path ? ' · ya tiene uno adjunto, sube otro para reemplazarlo' : ''}<input type="file" name="cert" accept=".pdf,image/*"></label>
+    ${edit ? '' : `<div class="full"><label style="margin-bottom:6px">Aplicar a</label>
+      <div class="seg" id="scope">${equipoId ? '<button type="button" data-s="one">Solo este equipo</button>' : ''}<button type="button" data-s="all">Equipos seleccionados</button><button type="button" data-s="activo">Activo completo (sin detalle por equipo)</button></div>
+      <div class="eqlist" id="eqlist" style="margin-top:8px">${eqs.length ? `<label><input type="checkbox" id="chkAll" checked> <b>Todos (${eqs.length})</b></label>` + eqs.map(e => `<label><input type="checkbox" name="eq" value="${esc(e.id)}" checked> <span class="mono">${esc(e.id)}</span> ${esc([e.marca, e.modelo, e.serie && 'S/N ' + e.serie].filter(Boolean).join(' · ') || '')}</label>`).join('') : '<span class="muted">Este activo no tiene equipos: se registrará al activo completo.</span>'}</div></div>`}
+  </form>
+  <div class="form-actions">${edit ? '<button class="btn danger" id="del" style="margin-right:auto">Eliminar</button>' : ''}<button class="btn" data-close>Cancelar</button><button class="btn primary" id="ok">Guardar</button></div>`, card => {
+    let tipo = m.tipo;
+    const desc = $('[name=descripcion]', card), pl = $('[name=plantilla]', card);
+    const setTipo = t => {
+      tipo = t; $$('#seg button', card).forEach(b => b.classList.toggle('on', b.dataset.t === t));
+      $('#certBox', card).style.display = t === 'Calibración' ? '' : 'none';
+      if (!edit) {
+        const map = { Preventiva: 'checklist', Correctiva: 'correctiva', 'Calibración': 'calibracion' };
+        pl.value = map[t]; desc.value = P[map[t]];
+        if (t === 'Calibración' && $('[name=empresa]', card).value === 'INTERNO') { $('[name=empresa]', card).value = ''; $('[name=realizada_por]', card).value = 'Servicio técnico externo'; }
+        if (t !== 'Calibración' && !$('[name=empresa]', card).value) { $('[name=empresa]', card).value = 'INTERNO'; $('[name=realizada_por]', card).value = DB.cfg('responsable') || ''; }
+      }
+    };
+    $$('#seg button', card).forEach(b => b.onclick = () => setTipo(b.dataset.t));
+    $('#certBox', card).style.display = tipo === 'Calibración' ? '' : 'none';
+    pl.onchange = () => { desc.value = P[pl.value]; };
+    const setScope = s => { scope = s; $$('#scope button', card).forEach(b => b.classList.toggle('on', b.dataset.s === s)); if ($('#eqlist', card)) $('#eqlist', card).style.display = s === 'all' ? '' : 'none'; };
+    if (!edit) { $$('#scope button', card).forEach(b => b.onclick = () => setScope(b.dataset.s)); setScope(eqs.length ? scope : 'activo'); }
+    const ca = $('#chkAll', card); if (ca) ca.onchange = () => $$('[name=eq]', card).forEach(x => x.checked = ca.checked);
+    $('#ok', card).onclick = () => guard(async () => {
+      const f = $('#f', card); if (!f.reportValidity()) return;
+      const fd = new FormData(f);
+      const base = { activo_id: activoId, fecha: fd.get('fecha'), tipo, descripcion: desc.value.trim() || null, realizada_por: (fd.get('realizada_por') || '').trim() || null,
+        empresa: (fd.get('empresa') || '').trim() || null, orden_compra: (fd.get('orden_compra') || '').trim() || null, costo: fd.get('costo') === '' ? null : Number(fd.get('costo')) };
+      $('#ok', card).disabled = true;
+      const file = fd.get('cert');
+      if (file && file.size && tipo === 'Calibración') base.certificado_path = await DB.uploadFile(file, `certificados/${activoId}`);
+      if (edit) {
+        await DB.update('mantenciones', edit.id, base);
+      } else {
+        let targets = [];
+        if (scope === 'one') targets = [equipoId];
+        else if (scope === 'all' && eqs.length) targets = $$('[name=eq]:checked', card).map(x => x.value);
+        if (scope === 'all' && eqs.length && !targets.length) { $('#ok', card).disabled = false; return toast('Selecciona al menos un equipo', 'error'); }
+        const rows = targets.length ? targets.map(id => ({ ...base, equipo_id: id })) : [{ ...base, equipo_id: null }];
+        await DB.insert('mantenciones', rows);
+        toast(rows.length > 1 ? `Mantención registrada en ${rows.length} equipos` : 'Mantención registrada');
+      }
+      closeModal(); reindex(); render();
+    });
+    if (edit) $('#del', card).onclick = () => guard(async () => {
+      if (!confirm('¿Eliminar este registro de mantención? No se puede deshacer.')) return;
+      if (edit.certificado_path) await DB.removeFile(edit.certificado_path);
+      await DB.remove('mantenciones', edit.id); closeModal(); reindex(); toast('Registro eliminado'); render();
+    });
+  });
+}
+
+// =====================================================================
+// FICHAS E INFORMES
+// =====================================================================
+routes.fichas = () => {
+  view().innerHTML = `<h1 class="title">Fichas e informes</h1><p class="sub">Para la documentación de fin de semestre. Se abren en formato de impresión: usa "Imprimir" y elige "Guardar como PDF".</p>
+  <div class="grid g2">
+    <div class="card"><h2>Fichas de registro por equipo</h2><p class="muted">Formato "Ficha de registro de mantenimiento de equipo", una por equipo, con tu firma.</p>
+      <div class="form" style="grid-template-columns:1fr"><label>Activo<select id="fa">${opts(DB.t.activos.map(a => [a.id, `${a.id} · ${a.nombre} (${(IX.eqBy[a.id] || []).length})`]), '', 'Elegir activo…')}</select></label>
+      <button class="btn" id="goA">Fichas de este activo</button>
+      <label>Lugar<select id="fl">${lugarOpts('').replace('— Sin lugar —', 'Elegir lugar…')}</select></label>
+      <button class="btn" id="goL">Fichas de todos los equipos de este lugar</button>
+      <button class="btn dark" id="goT">Todas las fichas (${DB.t.equipos.length} equipos)</button></div></div>
+    <div class="card"><h2>Informes generales</h2><p class="muted">Plan de mantención e inventario completos, listos para imprimir o exportar.</p>
+      <div class="form" style="grid-template-columns:1fr">
+      <a class="btn" href="#/imprimir/informe-plan">Plan de mantención (imprimir)</a>
+      <button class="btn" id="xPlan">Plan de mantención (Excel)</button>
+      <a class="btn" href="#/imprimir/informe-inventario/">Inventario general (imprimir)</a>
+      <button class="btn" id="xInv">Inventario general y por lugar (Excel)</button>
+      <button class="btn" id="xHist">Historial completo de mantenciones (Excel)</button></div></div>
+  </div>`;
+  $('#goA').onclick = () => $('#fa').value ? go('#/imprimir/activo/' + $('#fa').value) : toast('Elige un activo', 'error');
+  $('#goL').onclick = () => $('#fl').value ? go('#/imprimir/lugar/' + encodeURIComponent($('#fl').value)) : toast('Elige un lugar', 'error');
+  $('#goT').onclick = () => go('#/imprimir/todos');
+  $('#xPlan').onclick = () => guard(exportPlan); $('#xInv').onclick = () => guard(exportInventario); $('#xHist').onclick = () => guard(exportHist);
+};
+
+routes.imprimir = async (kind, arg) => {
+  if (kind === 'informe-plan') return informePlan();
+  if (kind === 'informe-inventario') return informeInv(arg || '');
+  let eqs = [];
+  if (kind === 'equipo') eqs = [IX.equipo[arg]].filter(Boolean);
+  if (kind === 'activo') eqs = IX.eqBy[arg] || [];
+  if (kind === 'lugar') eqs = DB.t.equipos.filter(e => e.lugar === arg);
+  if (kind === 'todos') eqs = [...DB.t.equipos];
+  eqs.sort((x, y) => x.id.localeCompare(y.id, 'es', { numeric: true }));
+  const back = kind === 'equipo' ? `#/equipo/${arg}` : kind === 'activo' ? `#/activo/${arg}` : '#/fichas';
+  const firma = await DB.fileUrl(DB.cfg('firma')), logo = await DB.fileUrl(DB.cfg('logo'));
+  view().innerHTML = `<div class="print-tools no-print"><a class="btn" href="${back}">← Volver</a><button class="btn primary" onclick="window.print()">Imprimir / Guardar PDF</button>
+   <span class="muted">${eqs.length} ficha(s)${firma ? '' : ' · <b>Sin firma cargada</b>: súbela en Configuración'}</span></div>
+   ${eqs.length ? eqs.map(e => fichaHTML(e, firma, logo)).join('') : '<div class="empty">No hay equipos para imprimir</div>'}`;
+};
+function fichaHTML(e, firma, logo) {
+  const a = IX.activo[e.activo_id] || {};
+  const ms = mantDeEquipo(e).sort((x, y) => x.fecha.localeCompare(y.fecha));
+  const na = v => v == null || v === '' ? 'NO APLICA' : esc(v);
+  return `<div class="ficha">
+    <div class="fhead">${logo ? `<img src="${logo}" alt="">` : `<span class="inst">${esc(DB.cfg('institucion') || 'INACAP')}</span>`}</div>
+    <table><tr><td class="ttl" colspan="2">FICHA DE REGISTRO DE MANTENIMIENTO DE EQUIPO</td></tr>
+      <tr><td class="k">NOMBRE DEL EQUIPO</td><td>${esc((a.nombre || '').toUpperCase())}</td></tr>
+      <tr><td class="k">TIPO DE EQUIPO</td><td>ACTIVO</td></tr>
+      <tr><td class="k">AREA</td><td>${esc(DB.cfg('area') || '')}</td></tr>
+      <tr><td class="k">${esc((DB.cfg('etiqueta_fecha') || 'FECHA SOLICITUD MANTENIMIENTO').toUpperCase())}</td><td>${e.fecha_llegada ? fmtD(e.fecha_llegada).replace(/-/g, '/') : ''}</td></tr></table>
+    <table><tr><td class="k" style="width:18%">MARCA</td><td style="width:32%">${esc(e.marca || '')}</td><td class="k" style="width:18%">MODELO</td><td>${esc(e.modelo || '')}</td></tr>
+      <tr><td class="k">UBICACIÓN</td><td>${esc((e.lugar || ''))}</td><td class="k">SERIE</td><td>${esc(e.serie || '')}</td></tr></table>
+    <table><tr><td class="k" style="width:18%">CODIGO INVENTARIO</td><td style="width:32%">${esc(e.codigo_inventario || '')}</td><td class="k" style="width:18%">CODIGO PROYECTO</td><td>${esc(e.codigo_proyecto || '')}</td></tr>
+      <tr><td class="k">PERIODO CALIBRACIÓN</td><td>${a.calibracion ? esc((a.frecuencia_calib || 'Anual').toUpperCase()) : 'NO APLICA'}</td><td style="border:0"></td><td style="border:0"></td></tr></table>
+    <table class="hist"><thead><tr><th colspan="6" style="height:5mm"></th></tr>
+      <tr><th colspan="2">FECHA DE REALIZACIÓN<br>(DIA/MES/AÑO)</th><th rowspan="2">DESCRIPCION DE LA ACTIVIDAD</th><th rowspan="2">NOMBRE EMPRESA</th><th rowspan="2">ORDEN DE COMPRA</th><th rowspan="2">COSTO</th></tr>
+      <tr><th style="width:13%">MANTENIMIENTO PREVENTIVO</th><th style="width:13%">MANTENIMIENTO CORRECTIVO</th></tr></thead><tbody>
+      ${ms.map(m => `<tr><td>${m.tipo !== 'Correctiva' ? fmtD(m.fecha).replace(/-/g, '/') : ''}</td><td>${m.tipo === 'Correctiva' ? fmtD(m.fecha).replace(/-/g, '/') : ''}</td>
+        <td class="desc">${esc(m.descripcion || '')}</td><td>${esc((m.empresa || '').toUpperCase())}</td><td>${na(m.orden_compra)}</td><td>${m.costo != null ? money(m.costo) : 'NO APLICA'}</td></tr>`).join('')}
+      ${ms.length < 6 ? Array.from({ length: 6 - ms.length }, () => '<tr><td style="height:7mm"></td><td></td><td></td><td></td><td></td><td></td></tr>').join('') : ''}
+    </tbody></table>
+    <div class="firma">${firma ? `<img src="${firma}" alt="Firma">` : '<div style="height:18mm"></div>'}
+      <div class="line">${esc(DB.cfg('responsable') || '')}</div><div>Nombre – Firma Colaborador</div></div>
+  </div>`;
+}
+function informePlan() {
+  const rows = sortRows(DB.t.activos.map(a => ({ ...a, ...IX.calc[a.id] })), 'nombre', 1);
+  view().innerHTML = `<div class="print-tools no-print"><a class="btn" href="#/plan">← Volver</a><button class="btn primary" onclick="window.print()">Imprimir / Guardar PDF</button><span class="muted">Sugerencia: imprimir en horizontal</span></div>
+  <div class="informe"><h2>Plan de Mantención de Equipos de Laboratorio y Taller</h2><p>${esc(DB.cfg('sede') || '')} · Calculado al ${fmtD(todayISO())}</p>
+  <table><thead><tr><th>Código PeopleSoft</th><th>Equipo</th><th>Frecuencia</th><th>Prioridad</th><th>Última mantención</th><th>Realizada por</th><th>Vence</th><th>Días</th><th>Estado</th><th>Calibración</th><th>Instructivo</th><th>Lugar</th><th>Exist.</th><th>Estándar</th></tr></thead><tbody>
+  ${rows.map(r => `<tr><td>${esc(r.codigo_peoplesoft || '')}</td><td>${esc(r.nombre)}</td><td>${esc(r.frecuencia || '')}</td><td>${esc(r.prioridad || '')}</td><td>${fmtD(r.ult)}</td><td>${esc(r.ultM ? r.ultM.realizada_por || '' : '')}</td><td>${fmtD(r.prox)}</td><td>${diasTxt(r.dias)}</td><td>${EST[r.estado][0]}</td><td>${r.calibracion ? 'Aplica · ' + fmtD(r.proxCal) : 'No aplica'}</td><td>${esc(r.instructivo || '')}</td><td>${esc(r.lugar || '')}</td><td>${r.nEq}</td><td>${r.cantidad_estandar ?? ''}</td></tr>`).join('')}
+  </tbody></table></div>`;
+}
+function informeInv(lugar) {
+  const rows = sortRows(invRows(lugar), 'nombre', 1);
+  view().innerHTML = `<div class="print-tools no-print"><a class="btn" href="#/inventario">← Volver</a><button class="btn primary" onclick="window.print()">Imprimir / Guardar PDF</button></div>
+  <div class="informe"><h2>Inventario de Laboratorio/Taller — ${lugar ? esc(lugarNombre(lugar)) : 'General Área'}</h2><p>${esc(DB.cfg('sede') || '')} · ${fmtD(todayISO())}</p>
+  <table><thead><tr><th>Código PeopleSoft</th><th>Equipo</th><th>Especificación técnica</th><th>Lugar</th><th>Cantidad</th><th>Estándar</th><th>Bueno</th><th>Reparable</th><th>Malo</th><th>Valor unit. UF</th></tr></thead><tbody>
+  ${rows.map(r => `<tr><td>${esc(r.codigo || '')}</td><td>${esc(r.nombre)}</td><td>${esc(r.especificacion || '')}</td><td>${esc(lugar || r.lugar || '')}</td><td>${r.cant}</td><td>${r.estandar ?? ''}</td><td>${r.bueno || ''}</td><td>${r.rep || ''}</td><td>${r.malo || ''}</td><td>${r.valor ?? ''}</td></tr>`).join('')}
+  </tbody></table></div>`;
+}
+
+// ---------- exportación Excel (SheetJS, se carga solo al exportar)
+async function xlsx() { await loadScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'); return window.XLSX; }
+const dCell = iso => iso ? new Date(iso + 'T12:00:00') : null;
+function sheet(X, rows, widths) { const ws = X.utils.json_to_sheet(rows, { cellDates: true }); ws['!cols'] = (widths || []).map(w => ({ wch: w })); return ws; }
+async function exportPlan() {
+  const X = await xlsx();
+  const rows = sortRows(DB.t.activos.map(a => ({ a, ...IX.calc[a.id] })), 'nombre', 1).map(r => ({
+    'CODIGO INVENTARIO PEOPLESOFT': r.a.codigo_peoplesoft, 'EQUIPO': r.a.nombre, 'ESPECIFICACION TECNICA DETALLADA': r.a.especificacion,
+    'ACTIVIDAD': r.a.sin_recepcion ? 'Sin Recepción' : (r.ultM ? r.ultM.descripcion : ''), 'FRECUENCIA': r.a.frecuencia, 'PRIORIDAD': r.a.prioridad,
+    'FECHA ULTIMA MANTENCIÓN REALIZADA': dCell(r.ult), 'MANTENCIÓN REALIZADA POR': r.ultM ? r.ultM.realizada_por : '', 'Vence': dCell(r.prox), 'Dias Restantes': r.dias,
+    'Estado': EST[r.estado][0], 'Calibración': r.a.calibracion ? 'Aplica Calibración' : 'No Aplica Calibración', 'Próxima calibración': dCell(r.proxCal),
+    'Instructivo': r.a.instructivo, 'Lugar': r.a.lugar, 'Exist.': r.nEq, 'Estandar': r.a.cantidad_estandar, 'Equipos al día': r.eqAlDia,
+    'Automatizacion y Robotica': r.a.carrera_ar ? 'Aplica' : '', 'Energia': r.a.carrera_en ? 'Aplica' : '', 'Mecatronica': r.a.carrera_me ? 'Aplica' : ''
+  }));
+  const wb = X.utils.book_new();
+  X.utils.book_append_sheet(wb, sheet(X, rows, [22, 34, 40, 30, 11, 9, 14, 18, 12, 9, 12, 20, 14, 24, 14, 7, 8, 8, 10, 8, 10]), 'PLAN');
+  X.writeFile(wb, `Plan_de_Mantencion_${todayISO()}.xlsx`, { cellDates: true });
+}
+async function exportInventario() {
+  const X = await xlsx(), wb = X.utils.book_new();
+  const mk = lugar => invRows(lugar).sort((x, y) => x.nombre.localeCompare(y.nombre, 'es')).map(r => ({
+    'Código Inventario PeopleSoft': r.codigo, 'Equipo': r.nombre, 'Automatización y Robótica': r._a.carrera_ar ? 'Aplica' : '', 'Energía': r._a.carrera_en ? 'Aplica' : '', 'Mecatrónica': r._a.carrera_me ? 'Aplica' : '',
+    'Especificación Técnica Detallada': r.especificacion, 'Asignaturas': r._a.asignaturas, 'Lugar de Almacenamiento': lugar || r.lugar, 'Cantidad Total Existente': r.cant,
+    'Cantidad Estándar': r.estandar, 'Cantidad Necesaria': r.necesaria, 'Bueno': r.bueno, 'Reparable': r.rep, 'Malo': r.malo, 'Valor Unitario UF (c/iva)': r.valor,
+    'Valor Total UF (c/iva)': r.valor != null ? Math.round(r.valor * r.cant * 100) / 100 : null, 'Observaciones': r._a.observaciones }));
+  const W = [22, 34, 10, 9, 10, 40, 30, 14, 10, 10, 10, 8, 9, 7, 12, 12, 30];
+  X.utils.book_append_sheet(wb, sheet(X, mk(''), W), 'General');
+  lugaresOrden().forEach(l => { const r = mk(l.codigo); if (r.length) X.utils.book_append_sheet(wb, sheet(X, r, W), l.codigo.slice(0, 31)); });
+  const eq = DB.t.equipos.map(e => ({ 'ID equipo': e.id, 'ID activo': e.activo_id, 'Activo': (IX.activo[e.activo_id] || {}).nombre, 'Marca': e.marca, 'Modelo': e.modelo, 'Serie': e.serie,
+    'Código inventario': e.codigo_inventario, 'Código proyecto': e.codigo_proyecto, 'Fecha llegada': dCell(e.fecha_llegada), 'Lugar': e.lugar, 'Estado': e.estado, 'Observaciones': e.observaciones }));
+  X.utils.book_append_sheet(wb, sheet(X, eq, [12, 9, 34, 14, 14, 16, 20, 18, 12, 12, 10, 30]), 'Equipos');
+  X.writeFile(wb, `Inventario_${todayISO()}.xlsx`, { cellDates: true });
+}
+async function exportHist() {
+  const X = await xlsx(), wb = X.utils.book_new();
+  const rows = [...DB.t.mantenciones].sort((x, y) => y.fecha.localeCompare(x.fecha)).map(m => ({ 'Fecha': dCell(m.fecha), 'Tipo': m.tipo, 'ID activo': m.activo_id, 'Activo': (IX.activo[m.activo_id] || {}).nombre,
+    'ID equipo': m.equipo_id || 'Todo el activo', 'Descripción': m.descripcion, 'Realizada por': m.realizada_por, 'Empresa': m.empresa, 'Orden de compra': m.orden_compra, 'Costo': m.costo }));
+  X.utils.book_append_sheet(wb, sheet(X, rows, [12, 12, 9, 34, 14, 50, 18, 14, 14, 10]), 'Historial');
+  X.writeFile(wb, `Historial_Mantenciones_${todayISO()}.xlsx`, { cellDates: true });
+}
+
+// =====================================================================
+// CONFIGURACIÓN
+// =====================================================================
+routes.config = async () => {
+  const firma = await DB.fileUrl(DB.cfg('firma')), logo = await DB.fileUrl(DB.cfg('logo'));
+  const f = k => esc(DB.cfg(k) || '');
+  view().innerHTML = `<h1 class="title">Configuración</h1><p class="sub">Datos que aparecen en las fichas y listas del sistema.</p>
+  <div class="grid g2">
+    <div class="card"><h2>Responsable y ficha</h2><form class="form" id="fc" style="grid-template-columns:1fr">
+      <label>Nombre del responsable (bajo la firma)<input name="responsable" value="${f('responsable')}"></label>
+      <label>Cargo<input name="cargo" value="${f('cargo')}"></label>
+      <label>Área (campo "AREA" de la ficha)<input name="area" value="${f('area')}"></label>
+      <label>Sede<input name="sede" value="${f('sede')}"></label>
+      <label>Etiqueta del campo de fecha del equipo<input name="etiqueta_fecha" value="${f('etiqueta_fecha') || 'FECHA SOLICITUD MANTENIMIENTO'}"></label>
+      <label>Texto de la plantilla "preventiva con checklist"<textarea name="checklist" style="min-height:150px">${f('checklist')}</textarea></label>
+      <button type="button" class="btn primary" id="saveC">Guardar</button></form></div>
+    <div>
+      <div class="card"><h2>Firma</h2><p class="muted">Imagen de tu firma (PNG con fondo transparente o blanco). Se inserta en todas las fichas.</p>
+        ${firma ? `<img src="${firma}" style="max-height:80px;border:1px dashed var(--line2);padding:6px;border-radius:8px;background:#fff">` : '<p class="muted"><i>Sin firma cargada</i></p>'}
+        <div class="toolbar" style="margin-top:10px"><input type="file" id="fFirma" accept="image/*"><button class="btn" id="upFirma">Subir firma</button></div></div>
+      <div class="card" style="margin-top:16px"><h2>Logo de la ficha</h2><p class="muted">Logo que va arriba a la derecha de la ficha.</p>
+        ${logo ? `<img src="${logo}" style="max-height:60px">` : '<p class="muted"><i>Sin logo: se muestra el texto "INACAP"</i></p>'}
+        <div class="toolbar" style="margin-top:10px"><input type="file" id="fLogo" accept="image/*"><button class="btn" id="upLogo">Subir logo</button></div></div>
+      <div class="card" style="margin-top:16px"><h2>Lugares</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Código</th><th>Nombre completo</th><th class="num">Activos</th></tr></thead><tbody>
+        ${lugaresOrden().map(l => `<tr><td class="nm">${esc(l.codigo)}</td><td><input data-lug="${esc(l.codigo)}" value="${esc(l.nombre || '')}" style="width:100%;padding:5px 8px;border:1px solid var(--line2);border-radius:6px"></td><td class="num">${DB.t.activos.filter(a => a.lugar === l.codigo).length}</td></tr>`).join('')}
+        </tbody></table></div><div class="toolbar" style="margin-top:10px"><input id="newLug" placeholder="Nuevo código (ej: BODEGA)"><button class="btn" id="addLug">Agregar lugar</button><span class="sp"></span><button class="btn primary" id="saveLug">Guardar nombres</button></div></div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:16px"><h2>Datos</h2>
+    <p>Modo actual: <b>${DB.mode === 'local' ? 'Local (datos guardados solo en este navegador)' : 'Supabase (datos en la nube)'}</b></p>
+    <div class="toolbar"><button class="btn" id="bk">Descargar respaldo (JSON)</button>
+    ${DB.mode === 'local' ? '<label class="btn">Restaurar respaldo<input type="file" id="rs" accept=".json" hidden></label><button class="btn danger" id="reset">Volver a los datos iniciales</button>' : ''}</div></div>`;
+  $('#saveC').onclick = () => guard(async () => { const fd = new FormData($('#fc')); for (const [k, v] of fd.entries()) await DB.setCfg(k, v); toast('Configuración guardada'); });
+  const upImg = (inp, key) => guard(async () => { const file = $(inp).files[0]; if (!file) return toast('Elige una imagen', 'error'); const old = DB.cfg(key); const p = await DB.uploadFile(file, 'config'); await DB.setCfg(key, p); if (old) await DB.removeFile(old); toast('Imagen guardada'); routes.config(); });
+  $('#upFirma').onclick = () => upImg('#fFirma', 'firma'); $('#upLogo').onclick = () => upImg('#fLogo', 'logo');
+  $('#saveLug').onclick = () => guard(async () => { for (const i of $$('[data-lug]')) await DB.update('lugares', i.dataset.lug, { nombre: i.value.trim() || null }); toast('Lugares guardados'); });
+  $('#addLug').onclick = () => guard(async () => { const c = $('#newLug').value.trim().toUpperCase(); if (!c) return; if (DB.t.lugares.some(l => l.codigo === c)) return toast('Ese lugar ya existe', 'error'); await DB.insert('lugares', { codigo: c, nombre: null, orden: 100 }); routes.config(); });
+  $('#bk').onclick = () => { const b = new Blob([JSON.stringify(DB.t)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `respaldo_plan_mantencion_${todayISO()}.json`; a.click(); };
+  if ($('#rs')) $('#rs').onchange = ev => guard(async () => { const t = JSON.parse(await ev.target.files[0].text()); if (!t.activos) throw new Error('Archivo no válido'); DB.t = t; DB.saveLocal(); reindex(); toast('Respaldo restaurado'); go('#/panel'); });
+  if ($('#reset')) $('#reset').onclick = () => guard(async () => { if (!confirm('Se borrarán todos los cambios hechos en este navegador y se cargarán los datos iniciales. ¿Continuar?')) return; await DB.resetLocal(); reindex(); toast('Datos iniciales cargados'); go('#/panel'); });
+};
+
+// =====================================================================
+// BÚSQUEDA GLOBAL
+// =====================================================================
+const gs = $('#gsearch'), gr = $('#gresults');
+gs.addEventListener('input', () => {
+  const q = norm(gs.value.trim()); if (q.length < 2) { gr.classList.add('hidden'); return; }
+  const as = DB.t.activos.filter(a => norm(`${a.nombre} ${a.id} ${a.codigo_peoplesoft}`).includes(q)).slice(0, 6);
+  const es = DB.t.equipos.filter(e => norm(`${e.id} ${e.serie} ${e.marca} ${e.modelo} ${e.codigo_inventario}`).includes(q)).slice(0, 8);
+  gr.innerHTML = (as.map(a => `<a href="#/activo/${esc(a.id)}"><b>${esc(a.nombre)}</b><br><small>Activo ${esc(a.id)} · ${esc(a.lugar || '')}</small></a>`).join('') +
+    es.map(e => `<a href="#/equipo/${esc(e.id)}"><b>${esc((IX.activo[e.activo_id] || {}).nombre)}</b> <span class="mono">${esc(e.id)}</span><br><small>${esc([e.marca, e.modelo, e.serie && 'S/N ' + e.serie].filter(Boolean).join(' · ') || 'Equipo')}</small></a>`).join('')) || '<div class="empty">Sin resultados</div>';
+  gr.classList.remove('hidden');
+});
+gr.addEventListener('click', () => { gr.classList.add('hidden'); gs.value = ''; });
+document.addEventListener('click', e => { if (!e.target.closest('.search')) gr.classList.add('hidden'); });
+$('#menuBtn').onclick = () => $('.side').classList.toggle('open');
+
+// =====================================================================
+// INICIO
+// =====================================================================
+async function start() {
+  $('#brandName').textContent = C.NOMBRE_SISTEMA || 'Plan de Mantención';
+  $('#brandSub').textContent = C.SUBTITULO || '';
+  try {
+    await DB.init();
+    $('#modeBadge').textContent = DB.mode === 'local' ? '● Modo local (prueba)' : '● Conectado a Supabase';
+    if (DB.mode === 'supabase' && !DB.user) {
+      $('#login').classList.remove('hidden');
+      $('#loginForm').onsubmit = async ev => {
+        ev.preventDefault(); $('#loginErr').textContent = '';
+        try { const fd = new FormData(ev.target); await DB.login(fd.get('email'), fd.get('password')); $('#login').classList.add('hidden'); await boot(); }
+        catch (e) { $('#loginErr').textContent = 'Correo o contraseña incorrectos'; }
+      };
+      return;
+    }
+    await boot();
+  } catch (e) {
+    console.error(e);
+    view().innerHTML = `<div class="card"><h2>No se pudieron cargar los datos</h2><p>${esc(e.message)}</p><p class="muted">Si abriste el archivo directamente (file://), súbelo a GitHub Pages o ábrelo con un servidor local.</p></div>`;
+  }
+}
+async function boot() {
+  if (DB.mode === 'supabase') { $('#btnLogout').classList.remove('hidden'); $('#btnLogout').onclick = async () => { await DB.logout(); location.reload(); }; }
+  view().innerHTML = '<div class="empty">Cargando datos…</div>';
+  await DB.loadAll();
+  reindex();
+  render();
+}
+start();
