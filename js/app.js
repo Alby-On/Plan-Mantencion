@@ -275,12 +275,12 @@ function drawInv() {
   const sum = k => rows.reduce((s, r) => s + (Number(r[k]) || 0), 0);
   el.innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr>
    ${thSort('ID', 'id', invSt)}${thSort('Activo', 'nombre', invSt)}<th class="hide-m">Especificación técnica</th>${invSt.tab ? '' : thSort('Lugar', 'lugar', invSt)}
-   ${thSort('Cantidad', 'cant', invSt, 'num')}${thSort('Estándar', 'estandar', invSt, 'num hide-m')}<th class="num">Bueno</th><th class="num">Reparable</th><th class="num">Malo</th>${thSort('Valor unit. UF', 'valor', invSt, 'num hide-m')}
+   ${thSort('Cantidad', 'cant', invSt, 'num')}${thSort('Estándar', 'estandar', invSt, 'num hide-m')}<th class="num">Bueno</th>
   </tr></thead><tbody>
   ${rows.map(r => `<tr class="click" data-go="#/activo/${esc(r.id)}"><td class="mono">${esc(r.id)}</td><td class="nm">${esc(r.nombre)}</td><td class="spec hide-m">${esc((r.especificacion || '').slice(0, 140))}</td>
    ${invSt.tab ? '' : `<td>${esc(r.lugar || '—')}</td>`}<td class="num"><b>${r.cant}</b></td><td class="num hide-m">${r.estandar ?? ''}</td>
-   <td class="num">${r.bueno || ''}</td><td class="num">${r.rep || ''}</td><td class="num">${r.malo || ''}</td><td class="num hide-m">${r.valor != null ? Number(r.valor).toLocaleString('es-CL', { maximumFractionDigits: 2 }) : ''}</td></tr>`).join('')}
-  </tbody><tfoot><tr><td></td><td class="nm">Total</td><td class="hide-m"></td>${invSt.tab ? '' : '<td></td>'}<td class="num"><b>${sum('cant')}</b></td><td class="num hide-m">${sum('estandar')}</td><td class="num">${sum('bueno')}</td><td class="num">${sum('rep')}</td><td class="num">${sum('malo')}</td><td class="hide-m"></td></tr></tfoot></table></div>
+   <td class="num">${r.bueno || ''}</td></tr>`).join('')}
+  </tbody><tfoot><tr><td></td><td class="nm">Total</td><td class="hide-m"></td>${invSt.tab ? '' : '<td></td>'}<td class="num"><b>${sum('cant')}</b></td><td class="num hide-m">${sum('estandar')}</td><td class="num">${sum('bueno')}</td></tr></tfoot></table></div>
   <div class="count">${rows.length} activos${invSt.tab ? ' con equipos en ' + esc(lugarNombre(invSt.tab)) : ''}</div>`;
   bindSort(el, invSt, drawInv); bindGo(el);
 }
@@ -878,8 +878,8 @@ function informeInv(lugar) {
   const rows = sortRows(invRows(lugar), 'nombre', 1);
   view().innerHTML = `<div class="print-tools no-print"><a class="btn" href="#/inventario">← Volver</a><button class="btn primary" onclick="window.print()">Imprimir / Guardar PDF</button></div>
   <div class="informe"><h2>Inventario de Laboratorio/Taller — ${lugar ? esc(lugarNombre(lugar)) : 'General Área'}</h2><p>${esc(DB.cfg('sede') || '')} · ${fmtD(todayISO())}</p>
-  <table><thead><tr><th>Código PeopleSoft</th><th>Equipo</th><th>Especificación técnica</th><th>Lugar</th><th>Cantidad</th><th>Estándar</th><th>Bueno</th><th>Reparable</th><th>Malo</th><th>Valor unit. UF</th></tr></thead><tbody>
-  ${rows.map(r => `<tr><td>${esc(r.codigo || '')}</td><td>${esc(r.nombre)}</td><td>${esc(r.especificacion || '')}</td><td>${esc(lugar || r.lugar || '')}</td><td>${r.cant}</td><td>${r.estandar ?? ''}</td><td>${r.bueno || ''}</td><td>${r.rep || ''}</td><td>${r.malo || ''}</td><td>${r.valor ?? ''}</td></tr>`).join('')}
+  <table><thead><tr><th>Código PeopleSoft</th><th>Equipo</th><th>Especificación técnica</th><th>Lugar</th><th>Cantidad</th><th>Estándar</th><th>Bueno</th></tr></thead><tbody>
+  ${rows.map(r => `<tr><td>${esc(r.codigo || '')}</td><td>${esc(r.nombre)}</td><td>${esc(r.especificacion || '')}</td><td>${esc(lugar || r.lugar || '')}</td><td>${r.cant}</td><td>${r.estandar ?? ''}</td><td>${r.bueno || ''}</td></tr>`).join('')}
   </tbody></table></div>`;
 }
 
