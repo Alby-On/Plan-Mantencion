@@ -4,7 +4,7 @@
 // =====================================================================
 const TABLES = ['lugares', 'activos', 'equipos', 'mantenciones', 'archivos', 'config'];
 const PK = { lugares: 'codigo', config: 'clave' };
-const LS_KEY = 'planMantencion.v1';
+const LS_KEY = 'planMantencion.v2';
 
 const DB = {
   mode: 'local',
