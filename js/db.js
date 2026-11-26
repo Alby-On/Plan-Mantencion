@@ -2,7 +2,7 @@
 // Capa de datos: Supabase (si está configurado) o modo local
 // Todas las tablas se cargan en memoria (DB.t.<tabla>) al iniciar.
 // =====================================================================
-const TABLES = ['lugares', 'activos', 'equipos', 'mantenciones', 'archivos', 'config'];
+const TABLES = ['lugares', 'activos', 'equipos', 'mantenciones', 'archivos', 'config', 'traslados'];
 const PK = { lugares: 'codigo', config: 'clave' };
 const LS_KEY = 'planMantencion.v2';
 
@@ -72,7 +72,7 @@ const DB = {
   async insert(tbl, rows) {
     rows = Array.isArray(rows) ? rows : [rows];
     if (this.mode === 'local') {
-      if (tbl === 'mantenciones' || tbl === 'archivos') {
+      if (tbl === 'mantenciones' || tbl === 'archivos' || tbl === 'traslados') {
         let max = this.t[tbl].reduce((m, r) => Math.max(m, r.id || 0), 0);
         rows.forEach(r => { r.id = ++max; });
       }
@@ -80,7 +80,7 @@ const DB = {
       this.saveLocal();
       return rows;
     }
-    const clean = rows.map(r => { const c = { ...r }; if ((tbl === 'mantenciones' || tbl === 'archivos') && c.id == null) delete c.id; return c; });
+    const clean = rows.map(r => { const c = { ...r }; if ((tbl === 'mantenciones' || tbl === 'archivos' || tbl === 'traslados') && c.id == null) delete c.id; return c; });
     const { data, error } = await this.sb.from(tbl).insert(clean).select();
     if (error) throw error;
     data.forEach(r => this.t[tbl].push(r));
@@ -119,6 +119,7 @@ const DB = {
     }
     this.t[tbl] = this.t[tbl].filter(r => r[k] !== id);
     if (tbl === 'equipos') {
+      this.t.traslados = (this.t.traslados || []).filter(x => x.equipo_id !== id);
       this.t.mantenciones = this.t.mantenciones.filter(m => m.equipo_id !== id);
       this.t.archivos = this.t.archivos.filter(a => a.equipo_id !== id);
     }
@@ -211,8 +212,8 @@ const DB = {
 };
 
 function cascadeLocal(tbl, oldId, newId) {
-  const map = { activos: [['equipos', 'activo_id'], ['mantenciones', 'activo_id'], ['archivos', 'activo_id']],
-                equipos: [['mantenciones', 'equipo_id'], ['archivos', 'equipo_id']],
+  const map = { activos: [['equipos', 'activo_id'], ['mantenciones', 'activo_id'], ['archivos', 'activo_id'], ['traslados', 'activo_id']],
+                equipos: [['mantenciones', 'equipo_id'], ['archivos', 'equipo_id'], ['traslados', 'equipo_id']],
                 lugares: [['activos', 'lugar'], ['equipos', 'lugar']] };
   (map[tbl] || []).forEach(([t, col]) => DB.t[t].forEach(r => { if (r[col] === oldId) r[col] = newId; }));
 }

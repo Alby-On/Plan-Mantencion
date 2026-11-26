@@ -123,7 +123,7 @@ function go(h) { location.hash = h; }
 async function render() {
   const h = location.hash.replace(/^#\/?/, '') || 'panel';
   const [name, ...args] = h.split('/').map(decodeURIComponent);
-  $$('.nav a').forEach(a => a.classList.toggle('on', a.dataset.r === name || (name === 'activo' && a.dataset.r === 'plan') || (name === 'equipo' && a.dataset.r === 'equipos') || (name === 'imprimir' && a.dataset.r === 'fichas')));
+  $$('.nav a').forEach(a => a.classList.toggle('on', a.dataset.r === name || (name === 'activo' && a.dataset.r === 'plan') || (name === 'equipo' && a.dataset.r === 'equipos') || (name === 'imprimir' && args[0] !== 'acta' && a.dataset.r === 'fichas') || (name === 'imprimir' && args[0] === 'acta' && a.dataset.r === 'traslados')));
   $('.side').classList.remove('open');
   document.body.classList.toggle('printing', name === 'imprimir');
   const fn = routes[name] || routes.panel;
@@ -337,7 +337,7 @@ routes.activo = id => {
   view().innerHTML = `
   <div class="crumb"><a href="#/plan">Plan de mantención</a> / ${esc(a.id)}</div>
   <div class="head"><div><h1 class="title">${esc(a.nombre)}</h1><p class="sub">${esc(lugarNombre(a.lugar))} · ${carreras(a).map(x => `<span class="tag">${x}</span>`).join('') || 'sin carrera asignada'} ${a.calibracion ? '<span class="tag cal">Calibración</span>' : ''}</p></div>
-  <div class="toolbar" style="margin:0"><button class="btn" id="btnEdit">Editar activo</button><a class="btn" href="#/imprimir/activo/${esc(id)}">Imprimir fichas (${eqs.length})</a><button class="btn primary" id="btnReg">Registrar mantención</button></div></div>
+  <div class="toolbar" style="margin:0"><button class="btn" id="btnEdit">Editar activo</button><a class="btn" href="#/imprimir/activo/${esc(id)}">Imprimir fichas (${eqs.length})</a><button class="btn" id="btnTras">Trasladar equipos</button><button class="btn primary" id="btnReg">Registrar mantención</button></div></div>
   <div class="grid g2">
     <div class="card"><h2>Estado</h2>
       <div class="stat">
@@ -371,6 +371,7 @@ routes.activo = id => {
   <div class="card" style="margin-top:16px"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">Fotos y documentos</h2><button class="btn sm" data-up="activo">+ Subir</button></div><div id="files" class="files"></div></div>`;
   $('#btnEdit').onclick = () => activoForm(a);
   $('#btnReg').onclick = () => mantForm({ activoId: id });
+  $('#btnTras').onclick = () => trasladoForm({ activoId: id });
   $('#btnNewE').onclick = () => equipoForm(null, id);
   bindGo(view()); bindMant(view());
   drawFiles({ activo_id: id, equipo_id: null });
@@ -411,7 +412,7 @@ routes.equipo = id => {
   <div class="crumb"><a href="#/equipos">Equipos</a> / <a href="#/activo/${esc(a.id)}">${esc(a.nombre)}</a> / ${esc(e.id)}</div>
   <div class="head"><div><h1 class="title">${esc(a.nombre)} <span class="muted mono" style="font-size:15px">${esc(e.id)}</span></h1>
   <p class="sub">${esc([e.marca, e.modelo].filter(Boolean).join(' ') || 'Marca y modelo sin registrar')} · Serie ${esc(e.serie || '—')}</p></div>
-  <div class="toolbar" style="margin:0"><button class="btn" id="btnEdit">Editar</button><a class="btn" href="#/imprimir/equipo/${esc(id)}">Ver / imprimir ficha</a><button class="btn primary" id="btnReg">Registrar mantención</button></div></div>
+  <div class="toolbar" style="margin:0"><button class="btn" id="btnEdit">Editar</button><a class="btn" href="#/imprimir/equipo/${esc(id)}">Ver / imprimir ficha</a><button class="btn" id="btnTras">Trasladar</button><button class="btn primary" id="btnReg">Registrar mantención</button></div></div>
   <div class="grid g2">
     <div class="card"><h2>Ficha del equipo</h2><dl class="dl">
       <dt>Activo</dt><dd><a href="#/activo/${esc(a.id)}">${esc(a.nombre)}</a></dd>
@@ -427,10 +428,13 @@ routes.equipo = id => {
     </dl></div>
     <div class="card"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">Fotos y documentos</h2><button class="btn sm" data-up="equipo">+ Subir</button></div><div id="files" class="files"></div></div>
   </div>
+  <div class="card" style="margin-top:16px"><h2>Historial de traslados</h2>${trasTable((DB.t.traslados || []).filter(t => t.equipo_id === id), false)}</div>
   <div class="card" style="margin-top:16px"><h2>Mantenciones y calibraciones (${ms.length})</h2>
    <p class="muted" style="margin-top:-6px">Incluye las registradas a este equipo y las registradas a todo el activo.</p>${mantTable(ms, true)}</div>`;
   $('#btnEdit').onclick = () => equipoForm(e);
   $('#btnReg').onclick = () => mantForm({ activoId: e.activo_id, equipoId: id });
+  $('#btnTras').onclick = () => trasladoForm({ activoId: e.activo_id, equipoIds: [id] });
+  bindTras(view());
   bindMant(view());
   drawFiles({ activo_id: e.activo_id, equipo_id: id });
 };
@@ -800,6 +804,189 @@ function mantForm({ activoId, equipoId, edit }) {
 }
 
 // =====================================================================
+// TRASLADOS
+// =====================================================================
+const MOTIVOS = ['Uso en clases', 'Reubicación', 'Préstamo a otra área', 'Mantención o reparación', 'Calibración externa', 'Servicio técnico externo', 'Baja'];
+const nuevoLote = () => 'T' + new Date().toISOString().slice(2, 10).replace(/-/g, '') + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+function pendienteRetorno(t) {
+  if (t.tipo !== 'Temporal') return false;
+  return !(DB.t.traslados || []).some(x => x.tipo === 'Retorno' && x.equipo_id === t.equipo_id && (x.fecha > t.fecha || (x.fecha === t.fecha && x.id > t.id)));
+}
+function trasTable(list, showEq) {
+  if (!list.length) return '<div class="empty">Sin traslados registrados</div>';
+  list = [...list].sort((a, b) => b.fecha.localeCompare(a.fecha) || (b.id - a.id));
+  return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th class="c">Fecha</th>${showEq ? '<th>Equipo</th>' : ''}<th>Desde</th><th>Hacia</th><th>Tipo</th><th class="hide-m">Motivo</th><th class="hide-m">Entregó / recibió</th><th></th></tr></thead><tbody>
+  ${list.map(t => { const e = IX.equipo[t.equipo_id] || {}; const pend = pendienteRetorno(t);
+    return `<tr><td class="c">${fmtD(t.fecha)}</td>
+    ${showEq ? `<td><a href="#/equipo/${esc(t.equipo_id)}" class="mono">${esc(t.equipo_id)}</a><div class="spec">${esc((IX.activo[t.activo_id] || {}).nombre || '')}${e.serie ? ' · S/N ' + esc(e.serie) : ''}</div></td>` : ''}
+    <td>${esc(t.desde || '—')}</td><td><b>${esc(t.hacia)}</b></td>
+    <td><span class="tag ${t.tipo === 'Temporal' ? 'cal' : ''}">${esc(t.tipo)}</span>${pend ? `<div class="muted" style="font-size:11.5px">Vuelve ${fmtD(t.fecha_retorno)}</div>` : ''}</td>
+    <td class="hide-m">${esc(t.motivo || '')}</td><td class="hide-m">${esc(t.entregado_por || '—')} / ${esc(t.recibido_por || '—')}</td>
+    <td style="white-space:nowrap">${pend ? `<button class="btn sm" data-ret="${t.id}">Registrar retorno</button> ` : ''}<a class="btn sm" href="#/imprimir/acta/${esc(t.lote)}">Acta</a> <button class="btn sm" data-edtr="${t.id}">Editar</button></td></tr>`; }).join('')}
+  </tbody></table></div>`;
+}
+function bindTras(root) {
+  $$('[data-ret]', root).forEach(b => b.onclick = () => {
+    const t = DB.t.traslados.find(x => String(x.id) === b.dataset.ret);
+    trasladoForm({ activoId: t.activo_id, equipoIds: [t.equipo_id], retornoDe: t });
+  });
+  $$('[data-edtr]', root).forEach(b => b.onclick = () => editarTraslado(DB.t.traslados.find(x => String(x.id) === b.dataset.edtr)));
+}
+function trasladoForm({ activoId, equipoIds, retornoDe }) {
+  const eqs = activoId ? (IX.eqBy[activoId] || []) : [];
+  const sel = new Set(equipoIds || eqs.map(e => e.id));
+  const one = equipoIds && equipoIds.length === 1;
+  const hacia0 = retornoDe ? (retornoDe.desde || '') : '';
+  openModal(`<h2>${retornoDe ? 'Registrar retorno' : 'Registrar traslado'}</h2>
+  <p class="muted" style="margin-top:-8px">${esc((IX.activo[activoId] || {}).nombre || '')}${one ? ' · ' + esc(equipoIds[0]) + ' · hoy en ' + esc((IX.equipo[equipoIds[0]] || {}).lugar || '—') : ''}</p>
+  <form class="form" id="f">
+    <label>Fecha<input type="date" name="fecha" required value="${todayISO()}"></label>
+    <label>Hacia (lugar de destino)<input name="hacia" list="lugList" required value="${esc(hacia0)}" placeholder="Ej: LEE, TIC, PAÑOL"><datalist id="lugList">${lugaresOrden().map(l => `<option value="${esc(l.codigo)}">${esc(l.nombre || '')}</option>`).join('')}</datalist></label>
+    ${retornoDe ? '<input type="hidden" name="tipo" value="Retorno">' : `<label>Tipo<select name="tipo">${opts([['Permanente', 'Permanente (queda en el destino)'], ['Temporal', 'Temporal (vuelve después)']], 'Permanente')}</select></label>
+    <label id="retBox" style="display:none">Fecha estimada de retorno<input type="date" name="fecha_retorno"></label>`}
+    <label class="full">Motivo<input name="motivo" list="motList" value="${retornoDe ? 'Retorno de traslado temporal' : ''}"><datalist id="motList">${opts(MOTIVOS)}</datalist></label>
+    <label>Solicitado por<input name="solicitado_por" placeholder="Docente o área que lo pide"></label>
+    <label>Entregado por<input name="entregado_por" value="${esc(DB.cfg('responsable') || '')}"></label>
+    <label>Recibido por<input name="recibido_por"></label>
+    <label class="full">Observaciones<textarea name="observaciones" style="min-height:50px"></textarea></label>
+    ${!one && eqs.length ? `<div class="full"><label style="margin-bottom:6px">Equipos a trasladar</label><div class="eqlist">
+      <label><input type="checkbox" id="chkAll" ${sel.size === eqs.length ? 'checked' : ''}> <b>Todos (${eqs.length})</b></label>
+      ${eqs.map(e => `<label><input type="checkbox" name="eq" value="${esc(e.id)}" ${sel.has(e.id) ? 'checked' : ''}> <span class="mono">${esc(e.id)}</span> ${esc([e.marca, e.modelo, e.serie && 'S/N ' + e.serie].filter(Boolean).join(' · '))} <span class="muted">· en ${esc(e.lugar || '—')}</span></label>`).join('')}</div></div>` : ''}
+  </form>
+  <div class="form-actions"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="ok">Guardar y generar acta</button></div>`, card => {
+    const tipo = $('[name=tipo]', card);
+    if (tipo && tipo.tagName === 'SELECT') tipo.onchange = () => { $('#retBox', card).style.display = tipo.value === 'Temporal' ? '' : 'none'; };
+    const ca = $('#chkAll', card); if (ca) ca.onchange = () => $$('[name=eq]', card).forEach(x => x.checked = ca.checked);
+    $('#ok', card).onclick = () => guard(async () => {
+      const f = $('#f', card); if (!f.reportValidity()) return;
+      const fd = new FormData(f);
+      const ids = one ? equipoIds : $$('[name=eq]:checked', card).map(x => x.value);
+      if (!ids.length) return toast('Selecciona al menos un equipo', 'error');
+      const hacia = fd.get('hacia').trim().toUpperCase();
+      if (!DB.t.lugares.some(l => l.codigo === hacia)) {
+        if (!confirm(`"${hacia}" no está en la lista de lugares. ¿Agregarlo como lugar nuevo?`)) return;
+        await DB.insert('lugares', { codigo: hacia, nombre: null, orden: 100 });
+      }
+      const lote = nuevoLote(), v = k => (fd.get(k) || '').trim() || null;
+      const rows = ids.map(id => ({ lote, equipo_id: id, activo_id: IX.equipo[id].activo_id, fecha: fd.get('fecha'), desde: IX.equipo[id].lugar || null, hacia,
+        tipo: fd.get('tipo') || 'Permanente', fecha_retorno: fd.get('tipo') === 'Temporal' ? v('fecha_retorno') : null,
+        motivo: v('motivo'), solicitado_por: v('solicitado_por'), entregado_por: v('entregado_por'), recibido_por: v('recibido_por'), observaciones: v('observaciones') }));
+      $('#ok', card).disabled = true;
+      await DB.insert('traslados', rows);
+      for (const id of ids) await DB.update('equipos', id, { lugar: hacia });
+      closeModal(); reindex();
+      toast(ids.length > 1 ? `${ids.length} equipos trasladados a ${hacia}` : `Equipo trasladado a ${hacia}`);
+      go('#/imprimir/acta/' + lote);
+    });
+  });
+}
+function editarTraslado(t) {
+  const hermanos = DB.t.traslados.filter(x => x.lote === t.lote);
+  openModal(`<h2>Editar traslado ${esc(t.lote)}</h2><p class="muted" style="margin-top:-8px">Los cambios se aplican a los ${hermanos.length} equipo(s) de esta acta. El lugar de destino no se edita: si fue un error, registra un nuevo traslado.</p>
+  <form class="form" id="f">
+    <label>Fecha<input type="date" name="fecha" value="${esc(t.fecha)}"></label>
+    <label>Motivo<input name="motivo" list="motList" value="${esc(t.motivo || '')}"><datalist id="motList">${opts(MOTIVOS)}</datalist></label>
+    <label>Solicitado por<input name="solicitado_por" value="${esc(t.solicitado_por || '')}"></label>
+    <label>Entregado por<input name="entregado_por" value="${esc(t.entregado_por || '')}"></label>
+    <label>Recibido por<input name="recibido_por" value="${esc(t.recibido_por || '')}"></label>
+    ${t.tipo === 'Temporal' ? `<label>Fecha estimada de retorno<input type="date" name="fecha_retorno" value="${esc(t.fecha_retorno || '')}"></label>` : '<span></span>'}
+    <label class="full">Observaciones<textarea name="observaciones" style="min-height:50px">${esc(t.observaciones || '')}</textarea></label>
+  </form>
+  <div class="form-actions"><button class="btn danger" id="del" style="margin-right:auto">Eliminar registro</button><button class="btn" data-close>Cancelar</button><button class="btn primary" id="ok">Guardar</button></div>`, card => {
+    $('#ok', card).onclick = () => guard(async () => {
+      const fd = new FormData($('#f', card)), patch = {};
+      for (const [k, v] of fd.entries()) patch[k] = v.trim() || null;
+      for (const h of hermanos) await DB.update('traslados', h.id, patch);
+      closeModal(); reindex(); toast('Traslado actualizado'); render();
+    });
+    $('#del', card).onclick = () => guard(async () => {
+      if (!confirm('¿Eliminar este registro de traslado (todos los equipos de la misma acta)? El lugar actual de los equipos no cambia. No se puede deshacer.')) return;
+      for (const h of hermanos) await DB.remove('traslados', h.id);
+      closeModal(); reindex(); toast('Registro eliminado'); render();
+    });
+  });
+}
+const trSt = { q: '', lugar: '', tipo: '', desde: '', hasta: '' };
+routes.traslados = () => {
+  const pend = (DB.t.traslados || []).filter(pendienteRetorno);
+  view().innerHTML = `
+  <div class="head"><div><h1 class="title">Traslados</h1><p class="sub">Registro de cada movimiento de equipos entre lugares, con su acta.</p></div>
+  <div class="toolbar" style="margin:0"><button class="btn" id="xTr">Exportar Excel</button><button class="btn primary" id="newTr">+ Registrar traslado</button></div></div>
+  ${pend.length ? `<div class="card" style="margin-bottom:16px;border-color:#e2c26b;background:#fffbf0"><h2>Pendientes de retorno (${pend.length})</h2>${trasTable(pend, true)}</div>` : ''}
+  <div class="toolbar">
+    <input type="search" id="tq" placeholder="Equipo, activo, serie, persona o motivo" value="${esc(trSt.q)}">
+    <select id="tl">${lugarOpts(trSt.lugar).replace('— Sin lugar —', 'Desde o hacia cualquier lugar')}</select>
+    <select id="tt">${opts(['Permanente', 'Temporal', 'Retorno'], trSt.tipo, 'Todos los tipos')}</select>
+    <label class="muted">Desde <input type="date" id="td" value="${esc(trSt.desde)}"></label>
+    <label class="muted">Hasta <input type="date" id="th" value="${esc(trSt.hasta)}"></label>
+  </div><div id="trTbl"></div>`;
+  const bind = (id, k) => $(id).oninput = e => { trSt[k] = e.target.value; drawTr(); };
+  bind('#tq', 'q'); bind('#tl', 'lugar'); bind('#tt', 'tipo'); bind('#td', 'desde'); bind('#th', 'hasta');
+  $('#newTr').onclick = elegirParaTraslado;
+  $('#xTr').onclick = () => guard(exportTraslados);
+  bindTras(view());
+  drawTr();
+};
+function trRows() {
+  const q = norm(trSt.q);
+  return (DB.t.traslados || []).filter(t => {
+    const e = IX.equipo[t.equipo_id] || {}, a = IX.activo[t.activo_id] || {};
+    if (q && !norm(`${t.equipo_id} ${a.nombre} ${e.serie} ${e.marca} ${e.modelo} ${t.motivo} ${t.solicitado_por} ${t.entregado_por} ${t.recibido_por} ${t.lote}`).includes(q)) return false;
+    if (trSt.lugar && t.desde !== trSt.lugar && t.hacia !== trSt.lugar) return false;
+    if (trSt.tipo && t.tipo !== trSt.tipo) return false;
+    if (trSt.desde && t.fecha < trSt.desde) return false;
+    if (trSt.hasta && t.fecha > trSt.hasta) return false;
+    return true;
+  });
+}
+function drawTr() {
+  const rows = trRows(), el = $('#trTbl');
+  el.innerHTML = trasTable(rows, true) + `<div class="count">${rows.length} registro(s) · ${new Set(rows.map(r => r.lote)).size} acta(s)</div>`;
+  bindTras(el);
+}
+function elegirParaTraslado() {
+  openModal(`<h2>Registrar traslado</h2><p class="muted">Elige el activo y en el siguiente paso marcas qué equipos se mueven.</p>
+  <div class="form" style="grid-template-columns:1fr"><label>Activo<select id="selA">${opts(DB.t.activos.filter(a => (IX.eqBy[a.id] || []).length).map(a => [a.id, `${a.id} · ${a.nombre} (${(IX.eqBy[a.id] || []).length})`]), '', 'Elegir activo…')}</select></label></div>
+  <div class="form-actions"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="sig">Siguiente</button></div>`, card => {
+    $('#sig', card).onclick = () => { const id = $('#selA', card).value; if (!id) return toast('Elige un activo', 'error'); trasladoForm({ activoId: id, equipoIds: [] }); };
+  });
+}
+async function actaTraslado(lote) {
+  const rows = (DB.t.traslados || []).filter(t => t.lote === lote).sort((a, b) => a.equipo_id.localeCompare(b.equipo_id, 'es', { numeric: true }));
+  if (!rows.length) { view().innerHTML = '<div class="empty">Acta no encontrada</div>'; return; }
+  const t = rows[0];
+  const firma = await DB.fileUrl(DB.cfg('firma')), logo = await DB.fileUrl(DB.cfg('logo'));
+  const firmaEntrega = firma && t.entregado_por && norm(t.entregado_por) === norm(DB.cfg('responsable'));
+  view().innerHTML = `<div class="print-tools no-print"><a class="btn" href="#/traslados">← Volver</a><button class="btn primary" onclick="window.print()">Imprimir / Guardar PDF</button><span class="muted">Acta ${esc(lote)} · ${rows.length} equipo(s)</span></div>
+  <div class="ficha acta">
+    <div class="fhead">${logo ? `<img src="${logo}" alt="">` : `<span class="inst">${esc(DB.cfg('institucion') || 'INACAP')}</span>`}</div>
+    <table><tr><td class="ttl" colspan="4">ACTA DE TRASLADO DE EQUIPOS</td></tr>
+      <tr><td class="k">N° ACTA</td><td>${esc(lote)}</td><td class="k">FECHA</td><td>${fmtD(t.fecha).replace(/-/g, '/')}</td></tr>
+      <tr><td class="k">ÁREA</td><td>${esc(DB.cfg('area') || '')}</td><td class="k">SEDE</td><td>${esc(DB.cfg('sede') || '')}</td></tr>
+      <tr><td class="k">TIPO</td><td>${esc((t.tipo || '').toUpperCase())}${t.tipo === 'Temporal' && t.fecha_retorno ? ' · RETORNO ' + fmtD(t.fecha_retorno).replace(/-/g, '/') : ''}</td><td class="k">DESTINO</td><td><b>${esc(lugarNombre(t.hacia))}</b></td></tr>
+      <tr><td class="k">MOTIVO</td><td colspan="3">${esc(t.motivo || '')}</td></tr>
+      <tr><td class="k">SOLICITADO POR</td><td colspan="3">${esc(t.solicitado_por || '')}</td></tr></table>
+    <table class="hist"><thead><tr><th>N°</th><th>ID</th><th>EQUIPO</th><th>MARCA / MODELO</th><th>SERIE</th><th>CÓDIGO INVENTARIO</th><th>DESDE</th><th>HACIA</th></tr></thead><tbody>
+    ${rows.map((r, i) => { const e = IX.equipo[r.equipo_id] || {}; return `<tr><td>${i + 1}</td><td>${esc(r.equipo_id)}</td><td>${esc((IX.activo[r.activo_id] || {}).nombre || '')}</td><td>${esc([e.marca, e.modelo].filter(Boolean).join(' / '))}</td><td>${esc(e.serie || '')}</td><td>${esc(e.codigo_inventario || '')}</td><td>${esc(r.desde || '')}</td><td>${esc(r.hacia)}</td></tr>`; }).join('')}
+    </tbody></table>
+    ${t.observaciones ? `<table><tr><td class="k" style="width:20%">OBSERVACIONES</td><td>${esc(t.observaciones)}</td></tr></table>` : ''}
+    <div class="firmas">
+      <div class="firma">${firmaEntrega ? `<img src="${firma}" alt="Firma">` : '<div style="height:18mm"></div>'}<div class="line">${esc(t.entregado_por || '')}</div><div>Entregado por</div></div>
+      <div class="firma"><div style="height:18mm"></div><div class="line">${esc(t.recibido_por || '')}</div><div>Recibido por</div></div>
+    </div>
+  </div>`;
+}
+async function exportTraslados() {
+  const X = await xlsx(), wb = X.utils.book_new();
+  const rows = [...(DB.t.traslados || [])].sort((a, b) => b.fecha.localeCompare(a.fecha)).map(t => { const e = IX.equipo[t.equipo_id] || {}; return {
+    'Acta': t.lote, 'Fecha': dCell(t.fecha), 'Tipo': t.tipo, 'ID equipo': t.equipo_id, 'Activo': (IX.activo[t.activo_id] || {}).nombre, 'Marca': e.marca, 'Modelo': e.modelo, 'Serie': e.serie,
+    'Código inventario': e.codigo_inventario, 'Desde': t.desde, 'Hacia': t.hacia, 'Retorno estimado': dCell(t.fecha_retorno), 'Pendiente de retorno': pendienteRetorno(t) ? 'Sí' : '',
+    'Motivo': t.motivo, 'Solicitado por': t.solicitado_por, 'Entregado por': t.entregado_por, 'Recibido por': t.recibido_por, 'Observaciones': t.observaciones }; });
+  X.utils.book_append_sheet(wb, sheet(X, rows, [16, 12, 11, 12, 34, 14, 14, 16, 20, 12, 12, 12, 10, 24, 20, 20, 20, 30]), 'Traslados');
+  X.writeFile(wb, `Traslados_${todayISO()}.xlsx`, { cellDates: true });
+}
+
+// =====================================================================
 // FICHAS E INFORMES
 // =====================================================================
 routes.fichas = () => {
@@ -828,6 +1015,7 @@ routes.fichas = () => {
 routes.imprimir = async (kind, arg) => {
   if (kind === 'informe-plan') return informePlan();
   if (kind === 'informe-inventario') return informeInv(arg || '');
+  if (kind === 'acta') return actaTraslado(arg);
   let eqs = [];
   if (kind === 'equipo') eqs = [IX.equipo[arg]].filter(Boolean);
   if (kind === 'activo') eqs = IX.eqBy[arg] || [];

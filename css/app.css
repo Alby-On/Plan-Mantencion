@@ -225,3 +225,5 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 .prog-bar{height:14px;background:var(--gray-bg);border-radius:8px;overflow:hidden}
 .prog-bar span{display:block;height:100%;width:0;background:var(--ok);transition:width .2s}
 details summary{cursor:pointer;margin:6px 0}
+.acta .firmas{margin-top:auto;padding-top:14mm;display:flex;justify-content:space-around;gap:10mm}
+.acta .firmas .firma{margin-top:0;padding-top:0}
