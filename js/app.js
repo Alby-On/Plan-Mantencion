@@ -46,7 +46,10 @@ function estadoDe(dias, sinRec) {
 }
 function calcActivo(a) {
   const ms = IX.mBy[a.id] || [];
-  const prev = ms.filter(m => m.tipo !== 'Calibración');
+  const esRecepcion = m => /^Revisión de recepción/.test(m.descripcion || '');
+  const prevTodas = ms.filter(m => m.tipo !== 'Calibración');
+  // la revisión de recepción de un equipo nuevo no "pone al día" al activo completo
+  const prev = prevTodas.some(m => !esRecepcion(m)) ? prevTodas.filter(m => !esRecepcion(m)) : prevTodas;
   const ult = maxDate(prev);
   const ultM = ult ? prev.filter(m => m.fecha === ult).slice(-1)[0] : null;
   const prox = ult ? addMonths(ult, MESES[a.frecuencia] || 12) : null;
@@ -66,7 +69,7 @@ function calcActivo(a) {
     r.estadoCal = a.sin_recepcion ? 'sin' : (r.proxCal ? estadoDe(r.diasCal) : 'sinreg');
   }
   const eqs = IX.eqBy[a.id] || [];
-  const activoLevel = prev.filter(m => !m.equipo_id);
+  const activoLevel = prevTodas.filter(m => !m.equipo_id);
   r.nEq = eqs.length;
   r.eqAlDia = eqs.filter(e => {
     const u = maxDate(activoLevel.concat((IX.mByEq[e.id] || []).filter(m => m.tipo !== 'Calibración')));
@@ -320,7 +323,7 @@ function drawInv() {
 const eqSt = { q: '', lugar: '', estado: '', datos: '', key: 'id', dir: 1, limit: 200, area: '' };
 routes.equipos = () => {
   view().innerHTML = `
-  <div class="head"><div><h1 class="title">Equipos</h1><p class="sub">Cada equipo físico con su ficha. Busca por serie, marca, modelo o código.</p></div><button class="btn" id="impF">Importar fotos…</button></div>
+  <div class="head"><div><h1 class="title">Equipos</h1><p class="sub">Cada equipo físico con su ficha. Busca por serie, marca, modelo o código.</p></div><div class="toolbar" style="margin:0"><button class="btn" id="impF">Importar fotos…</button><button class="btn primary" id="newEq">+ Nuevo equipo</button></div></div>
   <div class="toolbar">
     <input type="search" id="eq" placeholder="Serie, marca, modelo, código o activo" value="${esc(eqSt.q)}">
     <select id="el">${lugarOpts(eqSt.lugar).replace('— Sin lugar —', 'Todos los lugares')}</select>
@@ -329,6 +332,7 @@ routes.equipos = () => {
     <select id="ed">${opts([['falta', 'Faltan datos (marca/modelo/serie)'], ['ok', 'Con datos completos'], ['cal', 'Con calibración (etiquetados)']], eqSt.datos, 'Todos')}</select>
   </div><div id="eqTbl"></div>`;
   $('#impF').onclick = () => importarFotos();
+  $('#newEq').onclick = nuevoEquipo;
   const bind = (id, k) => $(id).oninput = e => { eqSt[k] = e.target.value; eqSt.limit = 200; drawEq(); };
   bind('#eq', 'q'); bind('#el', 'lugar'); bind('#ee', 'estado'); bind('#ed', 'datos'); bind('#earea', 'area');
   drawEq();
@@ -688,6 +692,7 @@ function activoForm(a) {
     <label>Cantidad necesaria<input type="number" name="cantidad_necesaria" value="${a.cantidad_necesaria ?? ''}"></label>
     <label>Valor unitario (UF c/IVA)<input type="number" step="0.01" name="valor_unitario_uf" value="${a.valor_unitario_uf ?? ''}"></label>
     ${nuevo ? '<label>Crear equipos (cantidad)<input type="number" name="_n" value="1" min="0"></label>' : '<span></span>'}
+    ${nuevo ? `<div class="full"><label style="margin-bottom:4px">Áreas de entrega (se aplican a los equipos que se creen)</label><div class="checks">${Object.entries(AREAS).map(([k, v]) => `<label><input type="checkbox" name="area" value="${k}"> ${esc(v)}</label>`).join('')}</div></div>` : ''}
     <label class="full">Asignaturas<textarea name="asignaturas" style="min-height:50px">${esc(a.asignaturas)}</textarea></label>
     <label class="full">Observaciones<textarea name="observaciones" style="min-height:50px">${esc(a.observaciones)}</textarea></label>
   </form>
@@ -703,7 +708,9 @@ function activoForm(a) {
         r.id = 'A-' + String(n).padStart(3, '0');
         await DB.insert('activos', r);
         const k = parseInt(fd.get('_n')) || 0;
-        if (k) await DB.insert('equipos', Array.from({ length: k }, (_, i) => ({ id: `${r.id}-${String(i + 1).padStart(2, '0')}`, activo_id: r.id, lugar: r.lugar, estado: 'Bueno' })));
+        const ar = fd.getAll('area');
+        if (k) await DB.insert('equipos', Array.from({ length: k }, (_, i) => ({ id: `${r.id}-${String(i + 1).padStart(2, '0')}`, activo_id: r.id, lugar: r.lugar, estado: 'Bueno', areas: ar })));
+        if (ar.length) await DB.update('activos', r.id, { areas: ar });
         closeModal(); reindex(); toast('Activo creado'); go('#/activo/' + r.id);
       } else {
         await DB.update('activos', a.id, r); closeModal(); reindex(); toast('Activo actualizado'); render();
@@ -716,9 +723,17 @@ function activoForm(a) {
   });
 }
 
+function nuevoEquipo() {
+  openModal(`<h2>Nuevo equipo</h2><p class="muted">¿A qué activo del estándar pertenece? Si es un activo que no existe, créalo primero.</p>
+  <div class="form" style="grid-template-columns:1fr"><label>Activo<input id="buscA" list="actList" placeholder="Escribe el nombre o ID del activo"><datalist id="actList">${DB.t.activos.map(a => `<option value="${esc(a.id + ' · ' + a.nombre)}">`).join('')}</datalist></label></div>
+  <div class="form-actions"><button class="btn" id="nuevoA" style="margin-right:auto">Es un activo nuevo…</button><button class="btn" data-close>Cancelar</button><button class="btn primary" id="sig">Siguiente</button></div>`, card => {
+    $('#sig', card).onclick = () => { const id = ($('#buscA', card).value.match(/^A-\d+/) || [])[0]; if (!id || !IX.activo[id]) return toast('Elige un activo de la lista', 'error'); equipoForm(null, id); };
+    $('#nuevoA', card).onclick = () => activoForm();
+  });
+}
 function equipoForm(e, activoId) {
   const nuevo = !e; const a = IX.activo[nuevo ? activoId : e.activo_id];
-  e = e || { activo_id: activoId, lugar: a.lugar, estado: 'Bueno' };
+  e = e || { activo_id: activoId, lugar: a.lugar, estado: 'Bueno', areas: [...(a.areas || [])] };
   openModal(`<h2>${nuevo ? 'Agregar equipo a ' + esc(a.nombre) : 'Editar equipo ' + esc(e.id)}</h2>
   <form class="form" id="f">
     <label>Marca<input name="marca" value="${esc(e.marca)}"></label>
@@ -733,6 +748,7 @@ function equipoForm(e, activoId) {
     <div class="full"><label style="margin-bottom:4px">Áreas de entrega</label><div class="checks">${Object.entries(AREAS).map(([k, v]) => `<label><input type="checkbox" name="area" value="${k}" ${(e.areas || []).includes(k) ? 'checked' : ''}> ${esc(v)}</label>`).join('')}</div></div>
     ${nuevo ? '' : `<label class="full">Activo al que pertenece<select name="activo_id">${opts(DB.t.activos.map(x => [x.id, `${x.id} · ${x.nombre}`]), e.activo_id)}</select></label>`}
     <label class="full">Observaciones<textarea name="observaciones" style="min-height:50px">${esc(e.observaciones)}</textarea></label>
+    ${nuevo ? `<div class="full checks"><label><input type="checkbox" name="_ini" checked> Registrar revisión de recepción (mantención preventiva inicial con la fecha de llegada) para que entre al plan desde hoy</label></div>` : ''}
   </form>
   <div class="form-actions">${nuevo ? '' : '<button class="btn danger" id="del" style="margin-right:auto">Eliminar equipo</button>'}<button class="btn" data-close>Cancelar</button><button class="btn primary" id="ok">Guardar</button></div>`, card => {
     $('#ok', card).onclick = () => guard(async () => {
@@ -744,7 +760,10 @@ function equipoForm(e, activoId) {
         const ex = IX.eqBy[a.id] || [];
         const n = Math.max(0, ...ex.map(x => parseInt(String(x.id).split('-').pop()) || 0)) + 1;
         r.id = `${a.id}-${String(n).padStart(2, '0')}`; r.activo_id = a.id;
-        await DB.insert('equipos', r); reindex(); await recalcAreasActivo(a.id); closeModal(); reindex(); toast('Equipo agregado'); go('#/equipo/' + r.id);
+        await DB.insert('equipos', r);
+        if (fd.get('_ini') === 'on') await DB.insert('mantenciones', { activo_id: a.id, equipo_id: r.id, fecha: r.fecha_llegada || todayISO(), tipo: 'Preventiva',
+          descripcion: 'Revisión de recepción del equipo (ingreso al inventario).\n' + (DB.cfg('checklist') || ''), realizada_por: DB.cfg('responsable') || null, empresa: 'INTERNO' });
+        reindex(); await recalcAreasActivo(a.id); closeModal(); reindex(); toast('Equipo agregado: ya está en el inventario, el plan y tiene su ficha'); go('#/equipo/' + r.id);
       } else {
         const nuevoActivo = fd.get('activo_id');
         if (nuevoActivo && nuevoActivo !== e.activo_id) {
