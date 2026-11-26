@@ -51,6 +51,16 @@ Con `js/config.js` vacío, la app funciona con los datos guardados en el navegad
 
 Solo los usuarios con sesión pueden leer y escribir. Fotos, datasheets, certificados y la firma quedan en el bucket privado `archivos`.
 
+## Importar fotos masivamente
+
+Configuración → **Importar fotos desde carpeta…** (o el botón en Equipos). Eliges la carpeta `Mantencion` y la web:
+- toma las carpetas `1.- Fotos` de cada activo (Sala / Activo / 1.- Fotos);
+- comprime cada foto a 1600 px en JPG antes de subirla;
+- la asigna a un equipo si el nombre del archivo trae su código de inventario, o si está en una subcarpeta con su marca o modelo; si no, queda como foto del activo;
+- se puede volver a ejecutar: salta lo que ya subió.
+
+Cada foto se puede mover a otro equipo desde su vista ampliada.
+
 ## Notas
 
 - La próxima mantención = última mantención (preventiva o correctiva) + frecuencia del activo. Las calibraciones se controlan aparte con su propia frecuencia.

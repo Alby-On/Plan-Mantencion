@@ -147,6 +147,51 @@ const DB = {
     return path;
   },
 
+  // Sube un Blob ya preparado (por ejemplo una foto comprimida)
+  async uploadBlob(path, blob, contentType) {
+    if (this.mode === 'local') throw new Error('Para subir fotos masivamente hay que conectar Supabase.');
+    const { error } = await this.sb.storage.from('archivos').upload(path, blob, { upsert: true, contentType });
+    if (error) throw error;
+    return path;
+  },
+
+  // URLs firmadas para muchas rutas a la vez (galerías)
+  async fileUrls(paths) {
+    const out = {};
+    if (!paths.length) return out;
+    if (this.mode === 'local') { paths.forEach(p => out[p] = (this.t._files || {})[p] || null); return out; }
+    for (let i = 0; i < paths.length; i += 100) {
+      const { data, error } = await this.sb.storage.from('archivos').createSignedUrls(paths.slice(i, i + 100), 3600);
+      if (error) throw error;
+      data.forEach(d => { if (d.signedUrl) out[d.path] = d.signedUrl; });
+    }
+    return out;
+  },
+
+  // Carga inicial: sube data/seed.json a Supabase cuando la base está vacía
+  async seedSupabase(onProgress) {
+    const r = await fetch('data/seed.json');
+    const S = await r.json();
+    const order = ['lugares', 'activos', 'equipos', 'mantenciones', 'config'];
+    const total = order.reduce((s, t) => s + (S[t] || []).length, 0);
+    let done = 0;
+    const { count } = await this.sb.from('mantenciones').select('id', { count: 'exact', head: true });
+    for (const t of order) {
+      if (t === 'mantenciones' && count > 0) { done += (S[t] || []).length; continue; }
+      const rows = (S[t] || []).map(x => { const c = { ...x }; if (t === 'mantenciones') delete c.id; return c; });
+      for (let i = 0; i < rows.length; i += 500) {
+        const chunk = rows.slice(i, i + 500);
+        const q = (t === 'lugares' || t === 'config' || t === 'activos' || t === 'equipos')
+          ? this.sb.from(t).upsert(chunk, { ignoreDuplicates: true })
+          : this.sb.from(t).insert(chunk);
+        const { error } = await q;
+        if (error) throw new Error(`Cargando ${t}: ${error.message}`);
+        done += chunk.length;
+        if (onProgress) onProgress(done, total, t);
+      }
+    }
+  },
+
   async fileUrl(path) {
     if (!path) return null;
     if (this.mode === 'local') return (this.t._files || {})[path] || null;

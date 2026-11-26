@@ -291,13 +291,14 @@ function drawInv() {
 const eqSt = { q: '', lugar: '', estado: '', datos: '', key: 'id', dir: 1, limit: 200 };
 routes.equipos = () => {
   view().innerHTML = `
-  <div class="head"><div><h1 class="title">Equipos</h1><p class="sub">Cada equipo físico con su ficha. Busca por serie, marca, modelo o código.</p></div></div>
+  <div class="head"><div><h1 class="title">Equipos</h1><p class="sub">Cada equipo físico con su ficha. Busca por serie, marca, modelo o código.</p></div><button class="btn" id="impF">Importar fotos…</button></div>
   <div class="toolbar">
     <input type="search" id="eq" placeholder="Serie, marca, modelo, código o activo" value="${esc(eqSt.q)}">
     <select id="el">${lugarOpts(eqSt.lugar).replace('— Sin lugar —', 'Todos los lugares')}</select>
     <select id="ee">${opts(['Bueno', 'Reparable', 'Malo', 'Dado de baja'], eqSt.estado, 'Todos los estados')}</select>
     <select id="ed">${opts([['falta', 'Faltan datos (marca/modelo/serie)'], ['ok', 'Con datos completos']], eqSt.datos, 'Todos')}</select>
   </div><div id="eqTbl"></div>`;
+  $('#impF').onclick = () => importarFotos();
   const bind = (id, k) => $(id).oninput = e => { eqSt[k] = e.target.value; eqSt.limit = 200; drawEq(); };
   bind('#eq', 'q'); bind('#el', 'lugar'); bind('#ee', 'estado'); bind('#ed', 'datos');
   drawEq();
@@ -367,7 +368,7 @@ routes.activo = id => {
     </tbody></table></div>` : '<div class="empty">Este activo no tiene equipos registrados</div>'}
   </div>
   <div class="card" style="margin-top:16px"><h2>Historial de mantenciones (${ms.length})</h2>${mantTable(ms, true)}</div>
-  <div class="card" style="margin-top:16px"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">Archivos del activo</h2><button class="btn sm" data-up="activo">+ Subir archivo</button></div><div id="files" class="files"></div></div>`;
+  <div class="card" style="margin-top:16px"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">Fotos y documentos</h2><button class="btn sm" data-up="activo">+ Subir</button></div><div id="files" class="files"></div></div>`;
   $('#btnEdit').onclick = () => activoForm(a);
   $('#btnReg').onclick = () => mantForm({ activoId: id });
   $('#btnNewE').onclick = () => equipoForm(null, id);
@@ -424,7 +425,7 @@ routes.equipo = id => {
       <dt>Período calibración</dt><dd>${a.calibracion ? esc(a.frecuencia_calib || 'Anual') : 'No aplica'}</dd>
       ${e.observaciones ? `<dt>Observaciones</dt><dd>${esc(e.observaciones)}</dd>` : ''}
     </dl></div>
-    <div class="card"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">Archivos (fotos, datasheet, certificados)</h2><button class="btn sm" data-up="equipo">+ Subir</button></div><div id="files" class="files"></div></div>
+    <div class="card"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">Fotos y documentos</h2><button class="btn sm" data-up="equipo">+ Subir</button></div><div id="files" class="files"></div></div>
   </div>
   <div class="card" style="margin-top:16px"><h2>Mantenciones y calibraciones (${ms.length})</h2>
    <p class="muted" style="margin-top:-6px">Incluye las registradas a este equipo y las registradas a todo el activo.</p>${mantTable(ms, true)}</div>`;
@@ -435,30 +436,194 @@ routes.equipo = id => {
 };
 const mantDeEquipo = e => (IX.mBy[e.activo_id] || []).filter(m => !m.equipo_id || m.equipo_id === e.id);
 
-// ---------- archivos
+// ---------- archivos: fotos (galería) y documentos
+const IMG_RE = /\.(jpe?g|jfif|png|webp|gif|bmp)$/i;
+const isFoto = f => f.tipo === 'Foto';
+function filesOf(scope) {
+  const all = DB.t.archivos.filter(f => f.activo_id === scope.activo_id);
+  if (!scope.equipo_id) return { propios: all, delActivo: [] };
+  return { propios: all.filter(f => f.equipo_id === scope.equipo_id), delActivo: all.filter(f => !f.equipo_id) };
+}
 async function drawFiles(scope) {
-  const box = $('#files');
-  const list = DB.t.archivos.filter(f => scope.equipo_id ? f.equipo_id === scope.equipo_id : (f.activo_id === scope.activo_id && !f.equipo_id));
-  box.innerHTML = list.length ? list.map(f => `<div class="file"><span class="tag">${esc(f.tipo)}</span><a href="#" data-open="${esc(f.path)}">${esc(f.nombre)}</a><button class="btn sm danger" data-del="${f.id}">Quitar</button></div>`).join('')
-    : '<div class="muted">Sin archivos. Sube fotos, datasheets, manuales o certificados.</div>';
-  $$('[data-open]', box).forEach(a => a.onclick = ev => { ev.preventDefault(); guard(async () => { const u = await DB.fileUrl(a.dataset.open); if (!u) return toast('Archivo no disponible', 'error'); const w = window.open(); w.document.write(`<iframe src="${u}" style="border:0;width:100%;height:100%"></iframe>`); }); });
+  const box = $('#files'); if (!box) return;
+  const { propios, delActivo } = filesOf(scope);
+  const fotosP = propios.filter(isFoto), docsP = propios.filter(f => !isFoto(f));
+  const fotosA = delActivo.filter(isFoto), docsA = delActivo.filter(f => !isFoto(f));
+  const urls = await DB.fileUrls([...fotosP, ...fotosA].map(f => f.path)).catch(() => ({}));
+  const grid = (list, label) => list.length ? `<div class="gal-title">${label} <span class="muted">(${list.length})</span></div><div class="gal">${list.map(f =>
+    `<button class="thumb" data-foto="${f.id}" title="${esc(f.nombre)}">${urls[f.path] ? `<img loading="lazy" src="${urls[f.path]}" alt="">` : '<span class="muted">…</span>'}${!scope.equipo_id && f.equipo_id ? `<span class="badge">${esc(f.equipo_id.split('-').pop())}</span>` : ''}</button>`).join('')}</div>` : '';
+  const docs = (list, label) => list.length ? `<div class="gal-title">${label} <span class="muted">(${list.length})</span></div><div class="files">${list.map(f =>
+    `<div class="file"><span class="tag">${esc(f.tipo)}</span><a href="#" data-open="${esc(f.path)}">${esc(f.nombre)}</a>${f.equipo_id && !scope.equipo_id ? `<span class="mono muted">${esc(f.equipo_id)}</span>` : ''}<button class="btn sm danger" data-del="${f.id}">Quitar</button></div>`).join('')}</div>` : '';
+  const html = scope.equipo_id
+    ? grid(fotosP, 'Fotos de este equipo') + docs(docsP, 'Documentos de este equipo') + grid(fotosA, 'Fotos del activo') + docs(docsA, 'Documentos del activo')
+    : grid(fotosP, 'Fotos') + docs(docsP, 'Documentos');
+  box.innerHTML = html || '<div class="muted">Sin archivos. Sube fotos, datasheets, manuales o certificados, o usa "Importar fotos" en Configuración.</div>';
+  $$('[data-open]', box).forEach(a => a.onclick = ev => { ev.preventDefault(); guard(async () => { const u = await DB.fileUrl(a.dataset.open); if (!u) return toast('Archivo no disponible', 'error'); window.open(u, '_blank'); }); });
   $$('[data-del]', box).forEach(b => b.onclick = () => guard(async () => {
     if (!confirm('¿Quitar este archivo? No se puede deshacer.')) return;
     const f = DB.t.archivos.find(x => String(x.id) === b.dataset.del);
     await DB.removeFile(f.path); await DB.remove('archivos', f.id); reindex(); drawFiles(scope); toast('Archivo quitado');
   }));
-  const up = $('[data-up]'); if (up) up.onclick = () => openModal(`<h2>Subir archivo</h2><div class="form">
+  $$('[data-foto]', box).forEach(b => b.onclick = () => fotoModal(b.dataset.foto, urls, scope));
+  const up = $('[data-up]'); if (up) up.onclick = () => openModal(`<h2>Subir archivos</h2><div class="form">
     <label>Tipo<select name="tipo">${opts(['Foto', 'Datasheet', 'Manual', 'Certificado', 'Otro'])}</select></label>
-    <label>Archivo<input type="file" name="file" required></label></div>
+    <label>Archivos<input type="file" name="file" multiple required></label>
+    <p class="muted full" style="margin:0">Las fotos se comprimen automáticamente antes de subir.</p></div>
     <div class="form-actions"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="okUp">Subir</button></div>`, card => {
       $('#okUp', card).onclick = () => guard(async () => {
-        const file = $('[name=file]', card).files[0]; if (!file) return toast('Elige un archivo', 'error');
+        const files = [...$('[name=file]', card).files]; if (!files.length) return toast('Elige al menos un archivo', 'error');
+        const tipoSel = $('[name=tipo]', card).value;
         $('#okUp', card).disabled = true;
-        const path = await DB.uploadFile(file, scope.equipo_id || scope.activo_id);
-        await DB.insert('archivos', { activo_id: scope.activo_id, equipo_id: scope.equipo_id, tipo: $('[name=tipo]', card).value, nombre: file.name, path });
-        closeModal(); reindex(); drawFiles(scope); toast('Archivo subido');
+        for (const file of files) {
+          const esImg = IMG_RE.test(file.name);
+          const tipo = esImg ? 'Foto' : (tipoSel === 'Foto' ? 'Otro' : tipoSel);
+          let path;
+          if (esImg && DB.mode === 'supabase') {
+            const blob = await comprimirFoto(file);
+            path = `fotos/${scope.activo_id}/${Date.now()}_${slug(file.name)}.jpg`;
+            await DB.uploadBlob(path, blob, blob.type || 'image/jpeg');
+          } else path = await DB.uploadFile(file, scope.equipo_id || scope.activo_id);
+          await DB.insert('archivos', { activo_id: scope.activo_id, equipo_id: scope.equipo_id, tipo, nombre: file.name, path });
+        }
+        closeModal(); reindex(); drawFiles(scope); toast(files.length > 1 ? `${files.length} archivos subidos` : 'Archivo subido');
       });
     });
+}
+function fotoModal(id, urls, scope) {
+  const f = DB.t.archivos.find(x => String(x.id) === String(id)); if (!f) return;
+  const eqs = IX.eqBy[f.activo_id] || [];
+  openModal(`<div class="head" style="margin-bottom:10px"><h2 style="margin:0">${esc(f.nombre)}</h2><button class="btn sm" data-close>Cerrar</button></div>
+    <div class="lightbox"><img src="${urls[f.path] || ''}" alt=""></div>
+    <div class="form" style="margin-top:14px">
+      <label>Esta foto pertenece a<select id="mv">${opts([['', 'Todo el activo (' + ((IX.activo[f.activo_id] || {}).nombre || '') + ')']].concat(eqs.map(e => [e.id, `${e.id} · ${[e.marca, e.modelo, e.serie && 'S/N ' + e.serie].filter(Boolean).join(' · ')}`])), f.equipo_id || '')}</select></label>
+      <div style="display:flex;gap:8px;align-items:flex-end;justify-content:flex-end"><button class="btn danger" id="del">Quitar foto</button><button class="btn primary" id="save">Guardar</button></div>
+    </div>`, card => {
+      $('#save', card).onclick = () => guard(async () => { await DB.update('archivos', f.id, { equipo_id: $('#mv', card).value || null }); closeModal(); reindex(); drawFiles(scope); toast('Foto actualizada'); });
+      $('#del', card).onclick = () => guard(async () => { if (!confirm('¿Quitar esta foto? No se puede deshacer.')) return; await DB.removeFile(f.path); await DB.remove('archivos', f.id); closeModal(); reindex(); drawFiles(scope); toast('Foto quitada'); });
+    });
+}
+const slug = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w.\-]+/g, '_').slice(-120);
+async function comprimirFoto(file, max = 1600, q = 0.82) {
+  if (/\.(jpe?g|jfif)$/i.test(file.name) && file.size < 350 * 1024) return file;
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch (e) { throw new Error('Formato de imagen no soportado: ' + file.name); }
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close && bmp.close();
+  const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', q));
+  if (!blob) throw new Error('No se pudo comprimir ' + file.name);
+  return (blob.size > file.size && /\.(jpe?g|jfif)$/i.test(file.name)) ? file : blob;
+}
+
+// ---------- importador masivo de fotos desde la carpeta Mantencion
+let CARPETAS = null;
+async function carpetas() { if (!CARPETAS) { try { CARPETAS = await (await fetch('data/carpetas.json')).json(); } catch (e) { CARPETAS = {}; } } return CARPETAS; }
+const digits = s => String(s || '').replace(/\D/g, '');
+const core = d => d.replace(/^20?0*/, '');
+function dice(a, b) {
+  const bg = s => { const o = []; for (let i = 0; i < s.length - 1; i++) o.push(s.slice(i, i + 2)); return o; };
+  const A = bg(a), B = bg(b); if (!A.length || !B.length) return 0;
+  const m = new Map(); A.forEach(x => m.set(x, (m.get(x) || 0) + 1)); let n = 0;
+  B.forEach(x => { const c = m.get(x); if (c) { n++; m.set(x, c - 1); } }); return 2 * n / (A.length + B.length);
+}
+function buscarActivo(sala, folder, map) {
+  const key = `${sala}|${folder}`;
+  if (map[key] && IX.activo[map[key]]) return map[key];
+  const nf = norm(folder).replace(/\s+/g, ' ').trim();
+  const ex = DB.t.activos.find(a => norm(a.nombre).replace(/[^a-z0-9]+/g, ' ').trim() === nf.replace(/[^a-z0-9]+/g, ' ').trim());
+  if (ex) return ex.id;
+  let best = null, bs = 0;
+  DB.t.activos.forEach(a => { const s = dice(nf, norm(a.nombre)); if (s > bs) { bs = s; best = a.id; } });
+  return bs >= 0.82 ? best : null;
+}
+function buscarEquipo(activoId, stem, subs) {
+  const eqs = IX.eqBy[activoId] || [];
+  const d = digits(stem);
+  if (d.length >= 5) {
+    const hit = eqs.filter(e => { const c = digits(e.codigo_inventario); return c && (c === d || (core(c).length >= 4 && core(c) === core(d))); });
+    if (hit.length === 1) return hit[0].id;
+  }
+  for (const sub of subs) {
+    const toks = norm(sub).split(/[^a-z0-9]+/).filter(t => t.length >= 4 && !/^(maqueta|fotos|equipo|modulo|para|con)$/.test(t));
+    if (!toks.length) continue;
+    const hit = eqs.filter(e => { const em = norm(`${e.marca || ''} ${e.modelo || ''}`); return toks.some(t => em.includes(t)); });
+    if (hit.length === 1) return hit[0].id;
+  }
+  return null;
+}
+async function importarFotos() {
+  if (DB.mode !== 'supabase') return toast('Para importar fotos hay que conectar Supabase (ver README).', 'error');
+  openModal(`<h2>Importar fotos desde la carpeta Mantencion</h2>
+    <p>Elige tu carpeta <b>Mantencion</b> (la que tiene las salas adentro). La web busca las carpetas <b>"1.- Fotos"</b> de cada activo, comprime las fotos y las sube. Los PDF de esas carpetas se suben como documentos. Tus archivos originales no se modifican.</p>
+    <label class="btn primary" style="margin-top:6px">Elegir carpeta…<input type="file" id="dir" webkitdirectory directory multiple hidden></label>
+    <div id="imp" style="margin-top:16px"></div>
+    <div class="form-actions"><button class="btn" data-close id="cerrar">Cerrar</button></div>`, card => {
+      $('#dir', card).onchange = ev => guard(() => analizar([...ev.target.files], card));
+    });
+}
+async function analizar(files, card) {
+  const map = await carpetas();
+  const ya = new Set(DB.t.archivos.map(f => f.origen).filter(Boolean));
+  const plan = [], sinActivo = new Map(); let omitidos = 0, repetidos = 0;
+  for (const file of files) {
+    const parts = (file.webkitRelativePath || file.name).split('/');
+    const i = parts.findIndex(p => /^1\.-\s*fotos/i.test(p.trim()));
+    if (i < 2) continue;
+    const esImg = IMG_RE.test(file.name), esPdf = /\.pdf$/i.test(file.name);
+    if (!esImg && !esPdf) { omitidos++; continue; }
+    const sala = parts[i - 2], folder = parts[i - 1], subs = parts.slice(i + 1, -1);
+    const origen = parts.slice(i - 2).join('/');
+    if (ya.has(origen)) { repetidos++; continue; }
+    const activoId = buscarActivo(sala, folder, map);
+    if (!activoId) { sinActivo.set(`${sala} / ${folder}`, (sinActivo.get(`${sala} / ${folder}`) || 0) + 1); continue; }
+    const stem = file.name.replace(/\.[^.]+$/, '');
+    const equipoId = esImg ? buscarEquipo(activoId, stem, subs) : null;
+    plan.push({ file, activoId, equipoId, origen, tipo: esImg ? 'Foto' : 'Datasheet', nombre: subs.length ? subs.join(' / ') + ' / ' + file.name : file.name });
+  }
+  const box = $('#imp', card);
+  const nF = plan.filter(p => p.tipo === 'Foto').length, nP = plan.length - nF, nEq = plan.filter(p => p.equipoId).length;
+  const nA = new Set(plan.map(p => p.activoId)).size;
+  const mb = plan.reduce((s, p) => s + p.file.size, 0) / 1048576;
+  if (!plan.length) { box.innerHTML = `<div class="empty">No encontré fotos nuevas para subir.${repetidos ? ` ${repetidos} ya estaban subidas.` : ''} Revisa que elegiste la carpeta Mantencion.</div>`; return; }
+  box.innerHTML = `<div class="card" style="background:#fafbf9">
+    <div class="stat"><div><span class="muted">Fotos</span><b>${nF}</b></div><div><span class="muted">PDF</span><b>${nP}</b></div><div><span class="muted">Activos</span><b>${nA}</b></div><div><span class="muted">Asignadas a un equipo</span><b>${nEq}</b></div><div><span class="muted">Tamaño original</span><b>${mb.toFixed(0)} MB</b></div></div>
+    ${repetidos ? `<p class="muted">${repetidos} archivos ya estaban subidos y se saltan.</p>` : ''}
+    ${omitidos ? `<p class="muted">${omitidos} archivos de otro tipo (correos, Excel, videos) se omiten.</p>` : ''}
+    ${sinActivo.size ? `<details><summary><b>${[...sinActivo.values()].reduce((a, b) => a + b, 0)} archivos en ${sinActivo.size} carpetas que no calzan con ningún activo</b> (no se suben)</summary><ul>${[...sinActivo].map(([k, v]) => `<li>${esc(k)} (${v})</li>`).join('')}</ul></details>` : ''}
+    <p class="muted">Las demás fotos quedan como "fotos del activo". Después puedes moverlas a un equipo puntual.</p>
+    <button class="btn primary" id="go">Subir ${plan.length} archivos</button></div>`;
+  $('#go', card).onclick = () => guard(() => subir(plan, card));
+}
+async function subir(plan, card) {
+  const box = $('#imp', card);
+  $('#cerrar', card).disabled = true;
+  window.onbeforeunload = () => 'Se están subiendo fotos';
+  let i = 0, ok = 0, kb = 0; const errores = [];
+  box.innerHTML = `<div class="prog"><div class="prog-bar"><span id="pb"></span></div><div id="pt" class="muted" style="margin-top:6px"></div></div>`;
+  const pb = $('#pb', card), pt = $('#pt', card);
+  const paso = () => { pb.style.width = (i / plan.length * 100).toFixed(1) + '%'; };
+  async function uno(p) {
+    try {
+      let blob = p.file, ext = (p.file.name.match(/\.[^.]+$/) || ['.bin'])[0].toLowerCase(), type = p.file.type || 'application/octet-stream';
+      if (p.tipo === 'Foto') { blob = await comprimirFoto(p.file); ext = '.jpg'; type = 'image/jpeg'; }
+      const path = `fotos/${p.activoId}/${slug(p.origen.replace(/\.[^.]+$/, ''))}${ext}`;
+      await DB.uploadBlob(path, blob, type);
+      await DB.insert('archivos', { activo_id: p.activoId, equipo_id: p.equipoId, tipo: p.tipo, nombre: p.nombre, path, origen: p.origen });
+      ok++; kb += blob.size / 1024;
+    } catch (e) { errores.push(`${p.origen}: ${e.message || e}`); }
+    i++; paso();
+    pt.textContent = `Subiendo ${i} de ${plan.length} · ${(IX.activo[p.activoId] || {}).nombre || ''}`;
+  }
+  const cola = [...plan];
+  await Promise.all(Array.from({ length: 3 }, async () => { while (cola.length) await uno(cola.shift()); }));
+  window.onbeforeunload = null;
+  $('#cerrar', card).disabled = false;
+  reindex();
+  box.innerHTML = `<div class="card" style="background:#fafbf9"><h2>Listo</h2>
+    <p><b>${ok}</b> archivos subidos (${(kb / 1024).toFixed(0)} MB después de comprimir).</p>
+    ${errores.length ? `<details open><summary><b>${errores.length} no se pudieron subir</b> (puedes volver a importar: se saltan los ya subidos)</summary><ul>${errores.slice(0, 200).map(e => `<li class="mono" style="font-size:12px">${esc(e)}</li>`).join('')}</ul></details>` : ''}</div>`;
 }
 
 // =====================================================================
@@ -787,6 +952,7 @@ routes.config = async () => {
         </tbody></table></div><div class="toolbar" style="margin-top:10px"><input id="newLug" placeholder="Nuevo código (ej: BODEGA)"><button class="btn" id="addLug">Agregar lugar</button><span class="sp"></span><button class="btn primary" id="saveLug">Guardar nombres</button></div></div>
     </div>
   </div>
+  <div class="card" style="margin-top:16px"><h2>Importar fotos</h2><p class="muted">Sube de una vez todas las fotos de tu carpeta Mantencion (carpetas "1.- Fotos" de cada activo). Se comprimen solas.</p><button class="btn primary" id="impFotos">Importar fotos desde carpeta…</button></div>
   <div class="card" style="margin-top:16px"><h2>Datos</h2>
     <p>Modo actual: <b>${DB.mode === 'local' ? 'Local (datos guardados solo en este navegador)' : 'Supabase (datos en la nube)'}</b></p>
     <div class="toolbar"><button class="btn" id="bk">Descargar respaldo (JSON)</button>
@@ -796,6 +962,7 @@ routes.config = async () => {
   $('#upFirma').onclick = () => upImg('#fFirma', 'firma'); $('#upLogo').onclick = () => upImg('#fLogo', 'logo');
   $('#saveLug').onclick = () => guard(async () => { for (const i of $$('[data-lug]')) await DB.update('lugares', i.dataset.lug, { nombre: i.value.trim() || null }); toast('Lugares guardados'); });
   $('#addLug').onclick = () => guard(async () => { const c = $('#newLug').value.trim().toUpperCase(); if (!c) return; if (DB.t.lugares.some(l => l.codigo === c)) return toast('Ese lugar ya existe', 'error'); await DB.insert('lugares', { codigo: c, nombre: null, orden: 100 }); routes.config(); });
+  $('#impFotos').onclick = () => importarFotos();
   $('#bk').onclick = () => { const b = new Blob([JSON.stringify(DB.t)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `respaldo_plan_mantencion_${todayISO()}.json`; a.click(); };
   if ($('#rs')) $('#rs').onchange = ev => guard(async () => { const t = JSON.parse(await ev.target.files[0].text()); if (!t.activos) throw new Error('Archivo no válido'); DB.t = t; DB.saveLocal(); reindex(); toast('Respaldo restaurado'); go('#/panel'); });
   if ($('#reset')) $('#reset').onclick = () => guard(async () => { if (!confirm('Se borrarán todos los cambios hechos en este navegador y se cargarán los datos iniciales. ¿Continuar?')) return; await DB.resetLocal(); reindex(); toast('Datos iniciales cargados'); go('#/panel'); });
@@ -845,7 +1012,21 @@ async function boot() {
   if (DB.mode === 'supabase') { $('#btnLogout').classList.remove('hidden'); $('#btnLogout').onclick = async () => { await DB.logout(); location.reload(); }; }
   view().innerHTML = '<div class="empty">Cargando datos…</div>';
   await DB.loadAll();
+  if (DB.mode === 'supabase' && (!DB.t.activos.length || !DB.t.mantenciones.length)) { await cargaInicial(); return; }
   reindex();
   render();
+}
+// Primera vez con Supabase: la base está vacía, se cargan los datos de las fichas
+async function cargaInicial() {
+  view().innerHTML = `<div class="card" style="max-width:620px"><h2>Base de datos vacía</h2>
+    <p>Es la primera vez que entras con Supabase. Voy a cargar los activos, equipos y el historial de mantenciones que salieron de tus fichas Word. Toma menos de un minuto.</p>
+    <button class="btn primary" id="seedGo">Cargar datos iniciales</button>
+    <div class="prog" style="margin-top:14px"><div class="prog-bar"><span id="spb"></span></div><div id="spt" class="muted" style="margin-top:6px"></div></div></div>`;
+  $('#seedGo').onclick = () => guard(async () => {
+    $('#seedGo').disabled = true;
+    await DB.seedSupabase((d, t, tbl) => { $('#spb').style.width = (d / t * 100).toFixed(1) + '%'; $('#spt').textContent = `Cargando ${tbl}: ${d} de ${t}`; });
+    toast('Datos cargados');
+    await DB.loadAll(); reindex(); go('#/panel'); render();
+  });
 }
 start();

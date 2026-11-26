@@ -67,9 +67,9 @@ ELSP18-Máquinas Eléctricas
 ELSP04-Laboratorio de Medidas Eléctricas II
 ELSP06-Máquinas Eléctricas','Semestral','B',true,'Anual','Area Energía',2,1,152.27,false,null),
 ('A-007','Balanza','Digital granataria 600 gr. precisión 0,1 gr. Incluye salida RS232 gram.','000000000000003695','PAÑOL',false,false,true,'EEFG01-Física General','Anual','C',false,'Anual','No incluido en instructivo',3,3,15.13,false,null),
-('A-008','Banco de Entrenamiento Electroneumático-PLC','Banco de entrenamiento, que incluya módulos de: PLC, alimentación, relés de accionamiento, luces piloto, botoneras. Considerar kit con: electroválvulas monoestables y biestables, cilindros de simple y doble efecto, manifold de dos, tres y cuatro vías, silenciadores, FLR, manómetro, sensores finales de carrera, cables con terminales conexión banana y tubing. Además, incluir compresor silencioso (45 dB) con accionamiento eléctrico, caudal de 50 litros/minuto y presión nominal máxima 8 bar (116 Psi).','000000000000032639','LUM',true,false,false,null,'Semestral','A',true,'Anual','Area Automatización y Robótica',1,1,451.6,false,'Banco de Entrenamiento Neumático/PLC'),
+('A-008','Banco de Entrenamiento Electroneumático-PLC','Banco de entrenamiento, que incluya módulos de: PLC, alimentación, relés de accionamiento, luces piloto, botoneras. Considerar kit con: electroválvulas monoestables y biestables, cilindros de simple y doble efecto, manifold de dos, tres y cuatro vías, silenciadores, FLR, manómetro, sensores finales de carrera, cables con terminales conexión banana y tubing. Además, incluir compresor silencioso (45 dB) con accionamiento eléctrico, caudal de 50 litros/minuto y presión nominal máxima 8 bar (116 Psi).','000000000000032639','LUM',true,false,false,null,'Semestral','A',false,'Anual','Area Automatización y Robótica',1,1,451.6,false,'Banco de Entrenamiento Neumático/PLC'),
 ('A-009','Banco de entrenamiento Hidráulico/PLC','Módulos que comprendan set de componentes hidráulicos (cilindros, válvulas, acumulador), todo montado en bastidores, software de programación, kit de PLC. Se sugiere Payelec, FESTECH, Festo o similar. Debe incluir Capacitación de la maqueta por parte del proveedor.','000000000000032638','LUM',false,true,true,null,'Semestral','A',false,'Anual','Area Mecánica (Mecatrónica)',1,1,1163.08,false,null),
-('A-010','Banco de Entrenamiento Neumático/PLC','Módulos que comprendan set de componentes neumáticos (cilindros, válvulas, acumulador), todo montado en bastidores, con mando manual y eléctrico, software de programación, kit de PLC. Se sugiere Payelec, FESTECH, Festo o similar. Debe incluir Capacitación de la maqueta por parte del proveedor.','S/C PD','LUM',true,true,true,null,'Semestral','A',true,'Anual','Area Mecánica (Mecatrónica)',1,1,305.66,false,null),
+('A-010','Banco de Entrenamiento Neumático/PLC','Módulos que comprendan set de componentes neumáticos (cilindros, válvulas, acumulador), todo montado en bastidores, con mando manual y eléctrico, software de programación, kit de PLC. Se sugiere Payelec, FESTECH, Festo o similar. Debe incluir Capacitación de la maqueta por parte del proveedor.','S/C PD','LUM',true,true,true,null,'Semestral','A',false,'Anual','Area Mecánica (Mecatrónica)',1,1,305.66,false,null),
 ('A-011','Banco de Prueba de Control y Comando eléctrico de motores','Sistema formado por estructura de acero y perfil ranurado de aluminio con guía de deslizamiento para placas, módulos de acrílicos o similar que consideren: Variador de frecuencia, contactores electromagnéticos con bobina para 24 volts AC con contactos auxiliares ( 2 NA y 2 NC) mínimo, botoneras dobles (contactos NA y NC), relé térmico para motor de 1 HP, 3 Relé de tiempo neumáticos a la conexión, 1 Relé inteligente, luces pilotos de 24 Volts (verdes, rojas y amarillas), motor trifásico de un HP 380/ 660 volts y placa borne del motor. Juego cables con terminales. Alimentación trifásica y 24 volts alterno.','000000000000037467','TIC',true,true,true,null,'Semestral','A',false,'Anual','Area Automatización y Robótica',3,5,148.22,false,null),
 ('A-012','Banco de trabajo','Con tornillos mecánico DE 6 ´´.','0000000000027472','TIC',false,true,true,null,'Anual','C',false,'Anual','No incluido en instructivo',3,4,36.21,false,'Lo Facilita área mecánica'),
 ('A-013','Banco de trabajo de Instalaciones eléctricas','Estructuras metálica que contenga tableros de madera para la realización de las actividades de Instalaciones eléctricas.','000000000000027472','TIED',false,true,false,null,'Semestral','A',false,'Anual','No incluido en instructivo',3,6,23.71,false,null),
@@ -193,7 +193,7 @@ ELSP14-Electricidad Aplicada II','Semestral','B',true,'Anual','Area Mecánica (M
 ELSD01-Instalaciones Eléctricas en Baja Tensión
 ELSD02-Instalaciones de Corrientes Débiles
 ELSD07-Instalaciones Eléctricas
-ELSD08-Instalaciones Eléctricas Inteligentes','Anual','C',true,'Anual','No incluido en instructivo',1,1,26.69,false,'Central de alarma'),
+ELSD08-Instalaciones Eléctricas Inteligentes','Anual','C',false,'Anual','No incluido en instructivo',1,1,26.69,false,'Central de alarma'),
 ('A-031','Certificador de Redes LAN','Multilan 350 para categoría 6/Clase E, o similar','000000000000027406','PAÑOL',false,true,false,'ELSD02-Instalaciones de Corrientes Débiles
 ELSD08-Instalaciones Eléctricas Inteligentes','Semestral','B',true,'Anual','Area Energía',2,1,63.02,false,null),
 ('A-032','Compresor de aire movil','2HP, caudal de 50 litros por minuto, depósito de 25 litros, modelo Festo, Indura o similar.','000000000000032700','LUM',false,true,true,null,'Anual','C',false,'Anual','No incluido en instructivo',1,2,63.24,false,null),
@@ -365,7 +365,7 @@ ELDP04-Sistemas de Puestas a Tierra','Semestral','B',false,'Anual','No incluido 
 ('A-066','KIT maleta para Cableado Estructurado','Crinpeadora, Deschaquetadora,Pelacable,Ponchadora. Tester de Red Lan (Verificador de Cableado). Patch panel cat 5E .','000000000000035680','PAÑOL',false,true,false,'AURS05-Sistemas de Comunicaciones Industriales
 ELSD02-Instalaciones de Corrientes Débiles','Anual','C',false,'Anual','No incluido en instructivo',2,1,15.0,false,null),
 ('A-067','Laboratorio de Potencia','Maqueta que, debe contar con los siguientes equipos para implementación de un laboratorio de media tensión: Transformador Trifásico, Equipo Compacto de Medida, Banco de Condensadores, Elementos para Conexionado con Cable Aislado M.T., más la estructura, montaje y capacitación de la maqueta por parte del proveedor.','000000000000032832','TIED',false,true,false,null,'Semestral','A',true,'Anual','Area Energía',1,1,356.04,false,null),
-('A-068','Laboratorio TIA','Maqueta laboratorio Totally Integrated Automation, debe incluir PLC Industrial , paneles HMI, control de procesos industriales DCS, Redes de comunicación industrial, Relés Inteligente, módulos de conección profibus, Ethernet, instrumentación inteligente, conectores , cables de comunicación,panel operador, software de programación y otros. Debe incluir la Capacitación de la maqueta por parte del proveedor. Se sugiere Siemens o similar. Considerar el montaje de los elementos.','000000000000032831','LAU',true,false,false,null,'Semestral','A',true,'Anual','No incluido en instructivo',1,1,1172.79,false,null),
+('A-068','Laboratorio TIA','Maqueta laboratorio Totally Integrated Automation, debe incluir PLC Industrial , paneles HMI, control de procesos industriales DCS, Redes de comunicación industrial, Relés Inteligente, módulos de conección profibus, Ethernet, instrumentación inteligente, conectores , cables de comunicación,panel operador, software de programación y otros. Debe incluir la Capacitación de la maqueta por parte del proveedor. Se sugiere Siemens o similar. Considerar el montaje de los elementos.','000000000000032831','LAU',true,false,false,null,'Semestral','A',false,'Anual','No incluido en instructivo',1,1,1172.79,false,null),
 ('A-069','Load Buster','TENSION NOMINAL 14,4/ 25 Kv tension maxima 27Kv capacidad interruptiva nominal 600A','000000000000033166','PAÑOL',false,true,false,'ELSD08-Instalaciones Eléctricas Inteligentes
 ELSE09-Protecciones de Sistemas Eléctricos','Anual','C',false,'Anual','No incluido en instructivo',1,1,67.35,false,null),
 ('A-070','Luxómetro','Luxómetro Digital 
@@ -606,12 +606,12 @@ Se sugiere realizar una maqueta (cubierta) para el montaje de estos paneles y ac
 ('A-115','Pantalla HMI','TP 177b siemens , o similar','000000000000032932','PAÑOL',true,false,false,'AUIC05-Laboratorio de Control Automático
 AUIC06-Programación Avanzada de PLC
 AUIC09-Robótica Industrial Aplicada
-AURS04-Sistemas de Control Distribuido','Anual','C',true,'Anual','No incluido en instructivo',1,3,13.61,false,null),
+AURS04-Sistemas de Control Distribuido','Anual','C',false,'Anual','No incluido en instructivo',1,3,13.61,false,null),
 ('A-116','Partidor suave','Danfoss (modelo VLT® Partidor Suave MCD 100) ó similar
 Nota: Debe incluir PC de ser necesario','000000000000006710','TIC',true,true,true,null,'Anual','C',false,'Anual','No incluido en instructivo',9,3,16.3,false,null),
 ('A-117','Pértiga 2,58','Pértiga 2,58 metros, más Guante Dieléctrico de Látex, piso dieléctrico.','000000000000018192','TIED',false,true,false,null,'Anual','C',false,'Anual','No incluido en instructivo',1,1,20.8,false,null),
 ('A-118','Pértiga 3,8','Pértiga 3,8 metros, más Guante Dieléctrico de Látex, piso dieléctrico.','000000000000018192','TIED',false,true,false,null,'Anual','C',false,'Anual','No incluido en instructivo',1,1,20.8,false,null),
-('A-119','Planta Didáctica de Control Multivariable','Planta que mida caudal, nivel, temperatura y presión, debe considerar bancos independientes para medir: temperatura, presión, nivel y caudal, con una estación de programación y monitoreo, incluir PLC y pantalla HMI. Incluye software de programación y supervisión. Se sugiere Dytec, Festo o similar. Debe incluir la Capacitación de la maqueta por parte del proveedor.','000000000000034033','LCP',true,false,false,null,'Semestral','B',true,'Anual','No incluido en instructivo',2,1,934.99,false,null),
+('A-119','Planta Didáctica de Control Multivariable','Planta que mida caudal, nivel, temperatura y presión, debe considerar bancos independientes para medir: temperatura, presión, nivel y caudal, con una estación de programación y monitoreo, incluir PLC y pantalla HMI. Incluye software de programación y supervisión. Se sugiere Dytec, Festo o similar. Debe incluir la Capacitación de la maqueta por parte del proveedor.','000000000000034033','LCP',true,false,false,null,'Semestral','B',false,'Anual','No incluido en instructivo',2,1,934.99,false,null),
 ('A-120','Plotter','ePrinter HP Designjet 520 o similar','000000000000035381','PAÑOL',true,true,false,'AUIC03-Autómatas y Controladores Industriales
 AUIC05-Laboratorio de Control Automático
 ELDP05-Proyectos de Instalaciones Eléctricas II
@@ -621,7 +621,7 @@ ELDP16-Sistemas de Iluminación
 ELSD07-Instalaciones Eléctricas
 ELSD08-Instalaciones Eléctricas Inteligentes
 ELSP17-Accionamiento de Motores
-ELDP03-Proyectos de Instalaciones Eléctricas I','Semestral','A',true,'Anual','No incluido en instructivo',1,1,88.22,false,null),
+ELDP03-Proyectos de Instalaciones Eléctricas I','Semestral','A',false,'Anual','No incluido en instructivo',1,1,88.22,false,null),
 ('A-121','Probador de Pinza de Resistencia de Tierra','Protección de ingreso IP54. Que permita: pruebas bifilar, trifilar y tetrafilar, prueba técnica de varilla interconectada (ART), mediciones sin estacas, prueba variable de la frecuencia, voltaje de salida seleccionable. Que incluya certificación de calibración.','000000000000032959','PAÑOL',false,true,false,'ELSD01-Instalaciones Eléctricas en Baja Tensión
 ELSD08-Instalaciones Eléctricas Inteligentes
 ELSE09-Protecciones de Sistemas Eléctricos
@@ -637,7 +637,7 @@ ELSP18-Máquinas Eléctricas
 ELSP02-Laboratorio de Medidas Eléctricas I
 ELSP04-Laboratorio de Medidas Eléctricas II
 ELSP06-Máquinas Eléctricas','Anual','C',false,'Anual','No incluido en instructivo',1,1,51.74,false,null),
-('A-125','Puerta de comunicación protocolo ASI','Compatible con sistema Deltas, PCS7, TIA o Similar','000000000000032972','PAÑOL',true,false,false,'AURS04-Sistemas de Control Distribuido','Anual','C',true,'Anual','No incluido en instructivo',6,4,24.52,false,null),
+('A-125','Puerta de comunicación protocolo ASI','Compatible con sistema Deltas, PCS7, TIA o Similar','000000000000032972','PAÑOL',true,false,false,'AURS04-Sistemas de Control Distribuido','Anual','C',false,'Anual','No incluido en instructivo',6,4,24.52,false,null),
 ('A-126','Rack de Almacenaje','Estructura Metalica con divisiones donde permita almacenar los tableros de madera desmontables de los bancos de trabajo de instalaciones eléctricas','S/C PD','TIED',false,true,false,'A501-Protecciones electricas avanzadas','Anual','C',true,'Anual','No incluido en instructivo',1,1,356.0,false,null),
 ('A-127','Rectificador','De 220 V , 5 A','000000000000032976','PAÑOL',true,false,false,null,'Anual','C',false,'Anual','No incluido en instructivo',6,4,null,false,null),
 ('A-128','Reductor mecanico con motor electrico para su funcionamiento','Reductor de velocidad: - rango de potencias: 0,04 a 70 kw - rango de relaciones de reducción: estándar i= 7 a 100 y combinados vf/vf i= 200 a 5.600. - rango de pares nominales: estándar de 9 a 4800 nm - combinados de 90 a 9.000 nm.','S/C PD','TIC',false,false,true,null,'Anual','C',false,'Anual','No incluido en instructivo',2,2,18.59,false,'codigo no aplica no se encuentra en estándar de equipamiento'),
@@ -679,7 +679,7 @@ ELSP02-Laboratorio de Medidas Eléctricas I
 ELSP04-Laboratorio de Medidas Eléctricas II
 ELSP06-Máquinas Eléctricas','Anual','C',false,'Anual','No incluido en instructivo',3,3,7.52,false,null),
 ('A-132','Resistencias de partida motor rotor bobinado','500W','000000000000032988','LCEM',false,true,false,null,'Anual','C',false,'Anual','No incluido en instructivo',1,3,null,false,null),
-('A-133','Riel dinámico de 1,2 m','Riel dinámico de 1,2 m, con carros de colisión y explosión, resortes, medidor de inclinación y lanzador de carros.','S/C PD','TIED',false,false,true,'EEFG01-Física General','Anual','C',true,'Anual','No incluido en instructivo',1,3,34.4,false,null),
+('A-133','Riel dinámico de 1,2 m','Riel dinámico de 1,2 m, con carros de colisión y explosión, resortes, medidor de inclinación y lanzador de carros.','S/C PD','TIED',false,false,true,'EEFG01-Física General','Anual','C',false,'Anual','No incluido en instructivo',1,3,34.4,false,null),
 ('A-134','Robot Industrial','Kit didáctico sistema robotizado','000000000000032827','LCP',true,false,false,null,'Semestral','B',false,'Anual','Area Automatización y Robótica',1,1,727.2,false,null),
 ('A-135','Sensor de temperatura','PT-100 de tres Hilos con cabezal de aluminio largo vaina de 100 mm','000000000000034039','PAÑOL',true,false,true,'AUIC03-Autómatas y Controladores Industriales
 AUIC05-Laboratorio de Control Automático
@@ -687,7 +687,7 @@ AURS04-Sistemas de Control Distribuido
 DCRC01-Refrigeración y Climatización
 ECAI01-Automatismos e Instrumentación
 ECPC01-Programación de Controladores
-HITS01-Taller Electromecánico Integrado de Sistemas','Anual','C',true,'Anual','No incluido en instructivo',1,3,8.97,false,null),
+HITS01-Taller Electromecánico Integrado de Sistemas','Anual','C',false,'Anual','No incluido en instructivo',1,3,8.97,false,null),
 ('A-136','Servomotor','1 Hp.Unidad de control con capacidad de comunicación.','000000000000033027','PAÑOL',true,false,false,'AUIC02-Instrumentación Industrial
 AUIC03-Autómatas y Controladores Industriales
 AUIC04-Instrumentación Inteligente
@@ -826,12 +826,12 @@ AUIC09-Robótica Industrial Aplicada
 AURS02-Redes Industriales 
 ECAI01-Automatismos e Instrumentación
 HITS01-Taller Electromecánico Integrado de Sistemas','Semestral','A',false,'Anual','No incluido en instructivo',1,3,65.82,false,null),
-('A-169','Válvula de Control Motorizada','Motorizada, comando 4-20 mA. Cv:3, 1/2 pulgada NPT. Incluir soporte para usar sobre mesa.','000000000000033111','LAU',true,false,false,null,'Anual','C',true,'Anual','No incluido en instructivo',1,3,8.25,false,null),
-('A-170','Válvula de Control Motorizada Inteligente','Considera válvula tipo Mariposa o Bola Segmentada 3”, Cuerpo en Acero Carbono WCB, Disco 316SS, Asiento en PTFE, Actuador Eléctrico Modulado, 220vac 50Hz, Comandos Locales (Elegir entre 4 a 20mA+Hart o Fieldbus Foundation o Profibus DP)','000000000000035687','LAU',true,false,false,null,'Anual','C',true,'Anual','No incluido en instructivo',6,3,74.72,false,null),
-('A-171','Válvula de Control Neumática de Bola','Considera válvula tipo Bola Segmentada 3”, Cuerpo en Acero Carbono WCB, Disco 316SS, Asiento en PTFE, Actuador Neumático, posicionador inteligente (Elegir entre 4 a 20mA+Hart o Fieldbus Foundation o Profibus DP)','000000000000033171','LAU',true,false,false,null,'Anual','C',true,'Anual','No incluido en instructivo',3,3,74.72,false,null),
+('A-169','Válvula de Control Motorizada','Motorizada, comando 4-20 mA. Cv:3, 1/2 pulgada NPT. Incluir soporte para usar sobre mesa.','000000000000033111','LAU',true,false,false,null,'Anual','C',false,'Anual','No incluido en instructivo',1,3,8.25,false,null),
+('A-170','Válvula de Control Motorizada Inteligente','Considera válvula tipo Mariposa o Bola Segmentada 3”, Cuerpo en Acero Carbono WCB, Disco 316SS, Asiento en PTFE, Actuador Eléctrico Modulado, 220vac 50Hz, Comandos Locales (Elegir entre 4 a 20mA+Hart o Fieldbus Foundation o Profibus DP)','000000000000035687','LAU',true,false,false,null,'Anual','C',false,'Anual','No incluido en instructivo',6,3,74.72,false,null),
+('A-171','Válvula de Control Neumática de Bola','Considera válvula tipo Bola Segmentada 3”, Cuerpo en Acero Carbono WCB, Disco 316SS, Asiento en PTFE, Actuador Neumático, posicionador inteligente (Elegir entre 4 a 20mA+Hart o Fieldbus Foundation o Profibus DP)','000000000000033171','LAU',true,false,false,null,'Anual','C',false,'Anual','No incluido en instructivo',3,3,74.72,false,null),
 ('A-172','Probador de conexión a tierra digital','Sin Recepción','S/C PD',null,false,false,false,null,'Anual',null,false,'Anual','No incluido en instructivo',1,null,null,true,null),
 ('A-173','Maqueta didáctica prototipos electrónica','Sin Recepción','S/C PD',null,false,false,false,null,'Anual',null,false,'Anual','No incluido en instructivo',1,null,null,true,null),
-('A-174','Válvula de Control Neumática de Mariposa','Considera válvula tipo mariposa 3”, Cuerpo en Acero Carbono WCB, Disco 316SS, Asiento en PTFE, Actuador Neumático, posicionador inteligente (Seleccionar entre 4 a 20mA+Hart o Fieldbus Foundation o Profibus DP)','000000000000033171','LAU',true,false,false,null,'Anual','C',true,'Anual','No incluido en instructivo',3,3,74.7,false,null),
+('A-174','Válvula de Control Neumática de Mariposa','Considera válvula tipo mariposa 3”, Cuerpo en Acero Carbono WCB, Disco 316SS, Asiento en PTFE, Actuador Neumático, posicionador inteligente (Seleccionar entre 4 a 20mA+Hart o Fieldbus Foundation o Profibus DP)','000000000000033171','LAU',true,false,false,null,'Anual','C',false,'Anual','No incluido en instructivo',3,3,74.7,false,null),
 ('A-175','Variac Monofasico','0-300 V; 5A','000000000000033112','LCEM',true,true,true,'ELSD07-Instalaciones Eléctricas
 ELSP12-Ensayo de Máquinas Eléctricas
 ELSP18-Máquinas Eléctricas
