@@ -219,7 +219,7 @@ routes.plan = () => {
   if (Object.keys(qp).length) { Object.assign(planSt, { q: '', lugar: '', estado: '', carrera: '', prio: '', cal: '', area: '' }, qp); history.replaceState(null, '', '#/plan'); }
   view().innerHTML = `
   <div class="head"><div><h1 class="title">Plan de mantención</h1><p class="sub">Un registro por activo. La próxima fecha se calcula con la última mantención y la frecuencia.</p></div>
-  <div class="toolbar" style="margin:0"><button class="btn" id="btnXls">Exportar Excel</button><a class="btn" href="#/imprimir/informe-plan">Imprimir</a></div></div>
+  </div>
   <div class="toolbar">
     <input type="search" id="fq" placeholder="Filtrar por nombre, ID o código" value="${esc(planSt.q)}">
     <select id="flugar">${lugarOpts(planSt.lugar).replace('— Sin lugar —', 'Todos los lugares')}</select>
@@ -232,7 +232,6 @@ routes.plan = () => {
   <div id="planTbl"></div>`;
   const bind = (id, k) => $(id).oninput = e => { planSt[k] = e.target.value; drawPlan(); };
   bind('#fq', 'q'); bind('#flugar', 'lugar'); bind('#festado', 'estado'); bind('#fcarrera', 'carrera'); bind('#fprio', 'prio'); bind('#fcal', 'cal'); bind('#farea', 'area');
-  $('#btnXls').onclick = () => guard(exportPlan);
   drawPlan();
 };
 function planRows() {
@@ -279,7 +278,7 @@ routes.inventario = () => {
   const total = DB.t.equipos.length;
   view().innerHTML = `
   <div class="head"><div><h1 class="title">Inventario de activos</h1><p class="sub">Cantidad de equipos por activo. El inventario por lugar cuenta los equipos según su ubicación.</p></div>
-  <div class="toolbar" style="margin:0"><button class="btn" id="btnXls">Exportar Excel</button><a class="btn" href="#/imprimir/informe-inventario/${encodeURIComponent(invSt.tab)}">Imprimir</a></div></div>
+  </div>
   <div class="tabs" id="invTabs"><button data-t="" class="${invSt.tab === '' ? 'on' : ''}">General<span class="cnt">${total}</span></button>
   ${L.map(l => `<button data-t="${esc(l.codigo)}" class="${invSt.tab === l.codigo ? 'on' : ''}">${esc(l.codigo)}<span class="cnt">${DB.t.equipos.filter(e => e.lugar === l.codigo).length}</span></button>`).join('')}</div>
   <div class="toolbar"><input type="search" id="iq" placeholder="Filtrar activos" value="${esc(invSt.q)}"><select id="iarea">${areaOpts(invSt.area, 'Todas las áreas', [['none', 'Sin área asignada']])}</select></div>
@@ -287,7 +286,6 @@ routes.inventario = () => {
   $$('#invTabs button').forEach(b => b.onclick = () => { invSt.tab = b.dataset.t; routes.inventario(); });
   $('#iq').oninput = e => { invSt.q = e.target.value; drawInv(); };
   $('#iarea').oninput = e => { invSt.area = e.target.value; drawInv(); };
-  $('#btnXls').onclick = () => guard(exportInventario);
   drawInv();
 };
 function invRows(lugar, area) {
@@ -322,16 +320,15 @@ function drawInv() {
 const eqSt = { q: '', lugar: '', estado: '', datos: '', key: 'id', dir: 1, limit: 200, area: '' };
 routes.equipos = () => {
   view().innerHTML = `
-  <div class="head"><div><h1 class="title">Equipos</h1><p class="sub">Cada equipo físico con su ficha. Busca por serie, marca, modelo o código.</p></div><div class="toolbar" style="margin:0"><button class="btn" id="impF">Importar fotos…</button><button class="btn" id="zipEq">Exportar fichas (ZIP)</button></div></div>
+  <div class="head"><div><h1 class="title">Equipos</h1><p class="sub">Cada equipo físico con su ficha. Busca por serie, marca, modelo o código.</p></div><div class="toolbar" style="margin:0"><button class="btn" id="impF">Importar fotos…</button></div></div>
   <div class="toolbar">
     <input type="search" id="eq" placeholder="Serie, marca, modelo, código o activo" value="${esc(eqSt.q)}">
     <select id="el">${lugarOpts(eqSt.lugar).replace('— Sin lugar —', 'Todos los lugares')}</select>
     <select id="ee">${opts(['Bueno', 'Reparable', 'Malo', 'Dado de baja'], eqSt.estado, 'Todos los estados')}</select>
     <select id="earea">${areaOpts(eqSt.area, 'Todas las áreas', [['none', 'Sin área asignada']])}</select>
     <select id="ed">${opts([['falta', 'Faltan datos (marca/modelo/serie)'], ['ok', 'Con datos completos'], ['cal', 'Con calibración (etiquetados)']], eqSt.datos, 'Todos')}</select>
-  </div><div id="zipEqProg"></div><div id="eqTbl"></div>`;
+  </div><div id="eqTbl"></div>`;
   $('#impF').onclick = () => importarFotos();
-  $('#zipEq').onclick = () => guard(() => zipFichasArea(eqSt.area && eqSt.area !== 'none' ? eqSt.area : '', filtrarEq(), '#zipEqProg'));
   const bind = (id, k) => $(id).oninput = e => { eqSt[k] = e.target.value; eqSt.limit = 200; drawEq(); };
   bind('#eq', 'q'); bind('#el', 'lugar'); bind('#ee', 'estado'); bind('#ed', 'datos'); bind('#earea', 'area');
   drawEq();
@@ -375,7 +372,7 @@ routes.activo = id => {
   view().innerHTML = `
   <div class="crumb"><a href="#/plan">Plan de mantención</a> / ${esc(a.id)}</div>
   <div class="head"><div><h1 class="title">${esc(a.nombre)}</h1><p class="sub">${esc(lugarNombre(a.lugar))} · ${areaTags(a.areas) || 'sin área de entrega'} ${a.calibracion ? '<span class="tag cal">Calibración</span>' : ''}</p></div>
-  <div class="toolbar" style="margin:0"><button class="btn" id="btnEdit">Editar activo</button><a class="btn" href="#/imprimir/activo/${esc(id)}">Imprimir fichas (${eqs.length})</a><button class="btn" id="btnTras">Trasladar equipos</button><button class="btn primary" id="btnReg">Registrar mantención</button></div></div>
+  <div class="toolbar" style="margin:0"><button class="btn" id="btnEdit">Editar activo</button><button class="btn" id="btnTras">Trasladar equipos</button><button class="btn primary" id="btnReg">Registrar mantención</button></div></div>
   <div class="grid g2">
     <div class="card"><h2>Estado</h2>
       <div class="stat">
@@ -450,7 +447,7 @@ routes.equipo = id => {
   <div class="crumb"><a href="#/equipos">Equipos</a> / <a href="#/activo/${esc(a.id)}">${esc(a.nombre)}</a> / ${esc(e.id)}</div>
   <div class="head"><div><h1 class="title">${esc(a.nombre)} <span class="muted mono" style="font-size:15px">${esc(e.id)}</span></h1>
   <p class="sub">${esc([e.marca, e.modelo].filter(Boolean).join(' ') || 'Marca y modelo sin registrar')} · Serie ${esc(e.serie || '—')}</p></div>
-  <div class="toolbar" style="margin:0"><button class="btn" id="btnEdit">Editar</button><a class="btn" href="#/imprimir/equipo/${esc(id)}">Ver / imprimir ficha</a><button class="btn" id="btnTras">Trasladar</button><button class="btn primary" id="btnReg">Registrar mantención</button></div></div>
+  <div class="toolbar" style="margin:0"><button class="btn" id="btnEdit">Editar</button><a class="btn" href="#/imprimir/equipo/${esc(id)}">Ver ficha</a><button class="btn" id="btnTras">Trasladar</button><button class="btn primary" id="btnReg">Registrar mantención</button></div></div>
   <div class="grid g2">
     <div class="card"><h2>Ficha del equipo</h2><dl class="dl">
       <dt>Activo</dt><dd><a href="#/activo/${esc(a.id)}">${esc(a.nombre)}</a></dd>
@@ -957,23 +954,23 @@ async function zipFichasArea(area, equipos, boxSel = '#zipProg') {
 // =====================================================================
 // CALIBRACIONES (equipos etiquetados)
 // =====================================================================
+async function exportCalibraciones() {
+  const rows = DB.t.equipos.filter(e => e.calibracion).map(e => calEquipo(e)).sort((x, y) => (x.diasCal ?? -99999) - (y.diasCal ?? -99999));
+  const X = await xlsx(), wb = X.utils.book_new();
+  X.utils.book_append_sheet(wb, sheet(X, rows.map(x => ({ 'Código inventario': x.e.codigo_inventario, 'ID': x.e.id, 'Equipo': (IX.activo[x.e.activo_id] || {}).nombre, 'Marca': x.e.marca, 'Modelo': x.e.modelo, 'Serie': x.e.serie, 'Lugar': x.e.lugar,
+    'Última calibración': dCell(x.ultCal), 'Próxima calibración': dCell(x.proxCal), 'Días': x.diasCal, 'Estado': EST[x.estadoCal][0] })), [20, 12, 34, 14, 18, 16, 10, 14, 14, 8, 12]), 'Calibraciones');
+  X.writeFile(wb, `Calibraciones_${todayISO()}.xlsx`, { cellDates: true });
+}
 routes.calibraciones = () => {
   const rows = DB.t.equipos.filter(e => e.calibracion).map(e => calEquipo(e)).sort((x, y) => (x.diasCal ?? -99999) - (y.diasCal ?? -99999));
   const hist = DB.t.equipos.filter(e => !e.calibracion && (IX.mByEq[e.id] || []).some(m => m.tipo === 'Calibración')).length;
-  view().innerHTML = `<div class="head"><div><h1 class="title">Calibraciones</h1><p class="sub">Equipos etiquetados con fecha de calibración según el instructivo (${rows.length}). ${hist} equipos más tienen calibraciones antiguas en su historial, que se conservan pero no se controlan.</p></div>
-  <button class="btn" id="xCal">Exportar Excel</button></div>
+  view().innerHTML = `<div class="head"><div><h1 class="title">Calibraciones</h1><p class="sub">Equipos etiquetados con fecha de calibración según el instructivo (${rows.length}). ${hist} equipos más tienen calibraciones antiguas en su historial, que se conservan pero no se controlan.</p></div></div>
   <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Código inventario</th><th>Equipo</th><th>Marca / modelo</th><th class="hide-m">Serie</th><th>Lugar</th><th class="c">Última calibración</th><th class="c">Próxima</th><th class="num">Días</th><th>Estado</th></tr></thead><tbody>
   ${rows.map(x => { const e = x.e; return `<tr class="click" data-go="#/equipo/${esc(e.id)}"><td class="mono">${esc(e.codigo_inventario || '—')}</td><td class="nm">${esc((IX.activo[e.activo_id] || {}).nombre || '')}<div class="muted mono">${esc(e.id)}</div></td>
    <td>${esc([e.marca, e.modelo].filter(Boolean).join(' '))}</td><td class="mono hide-m">${esc(e.serie || '')}</td><td>${esc(e.lugar || '—')}</td><td class="c">${fmtD(x.ultCal)}</td><td class="c">${fmtD(x.proxCal)}</td><td class="num">${diasTxt(x.diasCal)}</td><td>${chip(x.estadoCal)}</td></tr>`; }).join('')}
   </tbody></table></div>
   <p class="muted" style="margin-top:10px">Para agregar o quitar un equipo de esta lista: ficha del equipo → Editar → "Requiere calibración".</p>`;
   bindGo(view());
-  $('#xCal').onclick = () => guard(async () => {
-    const X = await xlsx(), wb = X.utils.book_new();
-    X.utils.book_append_sheet(wb, sheet(X, rows.map(x => ({ 'Código inventario': x.e.codigo_inventario, 'ID': x.e.id, 'Equipo': (IX.activo[x.e.activo_id] || {}).nombre, 'Marca': x.e.marca, 'Modelo': x.e.modelo, 'Serie': x.e.serie, 'Lugar': x.e.lugar,
-      'Última calibración': dCell(x.ultCal), 'Próxima calibración': dCell(x.proxCal), 'Días': x.diasCal, 'Estado': EST[x.estadoCal][0] })), [20, 12, 34, 14, 18, 16, 10, 14, 14, 8, 12]), 'Calibraciones');
-    X.writeFile(wb, `Calibraciones_${todayISO()}.xlsx`, { cellDates: true });
-  });
 };
 
 // =====================================================================
@@ -1194,7 +1191,7 @@ routes.traslados = () => {
   const pend = (DB.t.traslados || []).filter(pendienteRetorno);
   view().innerHTML = `
   <div class="head"><div><h1 class="title">Traslados</h1><p class="sub">Registro de cada movimiento de equipos entre lugares, con su acta.</p></div>
-  <div class="toolbar" style="margin:0"><button class="btn" id="xTr">Exportar Excel</button><button class="btn primary" id="newTr">+ Registrar traslado</button></div></div>
+  <div class="toolbar" style="margin:0"><button class="btn primary" id="newTr">+ Registrar traslado</button></div></div>
   ${pend.length ? `<div class="card" style="margin-bottom:16px;border-color:#e2c26b;background:#fffbf0"><h2>Pendientes de retorno (${pend.length})</h2>${trasTable(pend, true)}</div>` : ''}
   <div class="toolbar">
     <input type="search" id="tq" placeholder="Equipo, activo, serie, persona o motivo" value="${esc(trSt.q)}">
@@ -1206,7 +1203,6 @@ routes.traslados = () => {
   const bind = (id, k) => $(id).oninput = e => { trSt[k] = e.target.value; drawTr(); };
   bind('#tq', 'q'); bind('#tl', 'lugar'); bind('#tt', 'tipo'); bind('#td', 'desde'); bind('#th', 'hasta');
   $('#newTr').onclick = elegirParaTraslado;
-  $('#xTr').onclick = () => guard(exportTraslados);
   bindTras(view());
   drawTr();
 };
@@ -1273,7 +1269,7 @@ async function exportTraslados() {
 // FICHAS E INFORMES
 // =====================================================================
 routes.fichas = () => {
-  view().innerHTML = `<h1 class="title">Fichas e informes</h1><p class="sub">Para la documentación de fin de semestre. Se abren en formato de impresión: usa "Imprimir" y elige "Guardar como PDF".</p>
+  view().innerHTML = `<h1 class="title">Exportar e informes</h1><p class="sub">Todas las exportaciones del sistema están aquí: fichas Word/PDF, plan, inventario, calibraciones, traslados e historial. Lo que se abre en formato de impresión se guarda con "Imprimir" → "Guardar como PDF".</p>
   <div class="card" style="margin-bottom:16px;border-color:#9fb7e8"><h2>Entrega semestral por área</h2>
     <p class="muted">Todo lo de un área en un paso: las fichas de sus equipos (con tu firma) y el plan e inventario filtrados por esa área. Un equipo que pertenece a varias áreas aparece en cada una.</p>
     <div class="toolbar"><select id="selArea">${areaOpts('', 'Elegir área…')}</select><span id="areaInfo" class="muted"></span></div>
@@ -1288,7 +1284,9 @@ routes.fichas = () => {
   </div>
   <div class="grid g2">
     <div class="card"><h2>Fichas de registro por equipo</h2><p class="muted">Formato "Ficha de registro de mantenimiento de equipo", una por equipo, con tu firma.</p>
-      <div class="form" style="grid-template-columns:1fr"><label>Activo<select id="fa">${opts(DB.t.activos.map(a => [a.id, `${a.id} · ${a.nombre} (${(IX.eqBy[a.id] || []).length})`]), '', 'Elegir activo…')}</select></label>
+      <div class="form" style="grid-template-columns:1fr"><label>Equipo<input id="fe" list="feList" placeholder="ID, serie, código o nombre"><datalist id="feList">${DB.t.equipos.map(e => `<option value="${esc(e.id + ' · ' + ((IX.activo[e.activo_id] || {}).nombre || '') + (e.serie ? ' · S/N ' + e.serie : ''))}">`).join('')}</datalist></label>
+      <button class="btn" id="goE">Ficha de este equipo</button>
+      <label>Activo<select id="fa">${opts(DB.t.activos.map(a => [a.id, `${a.id} · ${a.nombre} (${(IX.eqBy[a.id] || []).length})`]), '', 'Elegir activo…')}</select></label>
       <button class="btn" id="goA">Fichas de este activo</button>
       <label>Lugar<select id="fl">${lugarOpts('').replace('— Sin lugar —', 'Elegir lugar…')}</select></label>
       <button class="btn" id="goL">Fichas de todos los equipos de este lugar</button>
@@ -1299,11 +1297,15 @@ routes.fichas = () => {
       <button class="btn" id="xPlan">Plan de mantención (Excel)</button>
       <a class="btn" href="#/imprimir/informe-inventario/">Inventario general (imprimir)</a>
       <button class="btn" id="xInv">Inventario (Excel, formato oficial)</button>
-      <button class="btn" id="xHist">Historial completo de mantenciones (Excel)</button></div></div>
+      <button class="btn" id="xHist">Historial completo de mantenciones (Excel)</button>
+      <button class="btn" id="xCal">Calibraciones (Excel)</button>
+      <button class="btn" id="xTr">Registro de traslados (Excel)</button></div></div>
   </div>`;
   $('#goA').onclick = () => $('#fa').value ? go('#/imprimir/activo/' + $('#fa').value) : toast('Elige un activo', 'error');
   $('#goL').onclick = () => $('#fl').value ? go('#/imprimir/lugar/' + encodeURIComponent($('#fl').value)) : toast('Elige un lugar', 'error');
   $('#goT').onclick = () => go('#/imprimir/todos');
+  $('#goE').onclick = () => { const id = ($('#fe').value.match(/^A-\d+-\d+/) || [])[0]; id && DB.t.equipos.some(e => e.id === id) ? go('#/imprimir/equipo/' + id) : toast('Elige un equipo de la lista', 'error'); };
+  $('#xCal').onclick = () => guard(exportCalibraciones); $('#xTr').onclick = () => guard(exportTraslados);
   $('#xPlan').onclick = () => guard(() => exportPlan()); $('#xInv').onclick = () => guard(() => exportInventario()); $('#xHist').onclick = () => guard(exportHist);
   const selA = $('#selArea'), need = () => { if (!selA.value) { toast('Elige un área', 'error'); return false; } return true; };
   selA.onchange = () => { const n = DB.t.equipos.filter(e => tieneArea(e, selA.value)).length; $('#areaInfo').textContent = selA.value ? `${n} equipos · ${DB.t.activos.filter(a => tieneArea(a, selA.value)).length} activos` : ''; };
@@ -1325,7 +1327,7 @@ routes.imprimir = async (kind, arg) => {
   if (kind === 'todos') eqs = [...DB.t.equipos];
   if (kind === 'area') eqs = DB.t.equipos.filter(e => tieneArea(e, arg));
   eqs.sort((x, y) => x.id.localeCompare(y.id, 'es', { numeric: true }));
-  const back = kind === 'equipo' ? `#/equipo/${arg}` : kind === 'activo' ? `#/activo/${arg}` : '#/fichas';
+  const back = kind === 'equipo' ? `#/equipo/${arg}` : '#/fichas';
   const firma = await DB.fileUrl(DB.cfg('firma')), logo = await DB.fileUrl(DB.cfg('logo'));
   view().innerHTML = `<div class="print-tools no-print"><a class="btn" href="${back}">← Volver</a><button class="btn primary" onclick="window.print()">Imprimir / Guardar PDF</button>
    <span class="muted">${eqs.length} ficha(s)${firma ? '' : ' · <b>Sin firma cargada</b>: súbela en Configuración'}</span></div>
@@ -1359,7 +1361,7 @@ function fichaHTML(e, firma, logo) {
 }
 function informePlan() {
   const rows = sortRows(DB.t.activos.map(a => ({ ...a, ...IX.calc[a.id] })), 'nombre', 1);
-  view().innerHTML = `<div class="print-tools no-print"><a class="btn" href="#/plan">← Volver</a><button class="btn primary" onclick="window.print()">Imprimir / Guardar PDF</button><span class="muted">Sugerencia: imprimir en horizontal</span></div>
+  view().innerHTML = `<div class="print-tools no-print"><a class="btn" href="#/fichas">← Volver</a><button class="btn primary" onclick="window.print()">Imprimir / Guardar PDF</button><span class="muted">Sugerencia: imprimir en horizontal</span></div>
   <div class="informe"><h2>Plan de Mantención de Equipos de Laboratorio y Taller</h2><p>${esc(DB.cfg('sede') || '')} · Calculado al ${fmtD(todayISO())}</p>
   <table><thead><tr><th>Código PeopleSoft</th><th>Equipo</th><th>Frecuencia</th><th>Prioridad</th><th>Última mantención</th><th>Realizada por</th><th>Vence</th><th>Días</th><th>Estado</th><th>Calibración</th><th>Instructivo</th><th>Lugar</th><th>Exist.</th><th>Estándar</th></tr></thead><tbody>
   ${rows.map(r => `<tr><td>${esc(r.codigo_peoplesoft || '')}</td><td>${esc(r.nombre)}</td><td>${esc(r.frecuencia || '')}</td><td>${esc(r.prioridad || '')}</td><td>${fmtD(r.ult)}</td><td>${esc(r.ultM ? r.ultM.realizada_por || '' : '')}</td><td>${fmtD(r.prox)}</td><td>${diasTxt(r.dias)}</td><td>${EST[r.estado][0]}</td><td>${r.calibracion ? 'Aplica · ' + fmtD(r.proxCal) : 'No aplica'}</td><td>${esc(r.instructivo || '')}</td><td>${esc(r.lugar || '')}</td><td>${r.nEq}</td><td>${r.cantidad_estandar ?? ''}</td></tr>`).join('')}
@@ -1367,7 +1369,7 @@ function informePlan() {
 }
 function informeInv(lugar) {
   const rows = sortRows(invRows(lugar), 'nombre', 1);
-  view().innerHTML = `<div class="print-tools no-print"><a class="btn" href="#/inventario">← Volver</a><button class="btn primary" onclick="window.print()">Imprimir / Guardar PDF</button></div>
+  view().innerHTML = `<div class="print-tools no-print"><a class="btn" href="#/fichas">← Volver</a><button class="btn primary" onclick="window.print()">Imprimir / Guardar PDF</button></div>
   <div class="informe"><h2>Inventario de Laboratorio/Taller — ${lugar ? esc(lugarNombre(lugar)) : 'General Área'}</h2><p>${esc(DB.cfg('sede') || '')} · ${fmtD(todayISO())}</p>
   <table><thead><tr><th>Código PeopleSoft</th><th>Equipo</th><th>Especificación técnica</th><th>Lugar</th><th>Cantidad</th><th>Estándar</th><th>Bueno</th></tr></thead><tbody>
   ${rows.map(r => `<tr><td>${esc(r.codigo || '')}</td><td>${esc(r.nombre)}</td><td>${esc(r.especificacion || '')}</td><td>${esc(lugar || r.lugar || '')}</td><td>${r.cant}</td><td>${r.estandar ?? ''}</td><td>${r.bueno || ''}</td></tr>`).join('')}
@@ -1440,6 +1442,7 @@ async function exportPlan(area) {
 async function exportInventario(area) {
   area = area || '';
   const ex = await extrasPlantilla();
+  const q0 = invSt.q; invSt.q = '';
   const rows = invRows('', area).filter(x => !area || x.cant > 0).sort((x, y) => x.nombre.localeCompare(y.nombre, 'es', { sensitivity: 'base' }));
   const cols = ['A','B','C','D','E','F','G','H','I','J','K','L','M','N','O','P','Q','R'];
   const styles = [29, 38, 88, 97, 101, 28, 29, 28, 49, 58, 58, 29, 58, 30, 30, 31, 31, 30];
@@ -1452,6 +1455,7 @@ async function exportInventario(area) {
       n0(x.bueno), n0(x.rep), n0(x.malo), x.valor ?? '', x.valor != null ? Math.round(x.valor * x.cant * 100) / 100 : '', a.observaciones || ''];
     return xRow(r, cols, styles, vals, 'ht="60" customHeight="1"');
   }).join('');
+  invSt.q = q0;
   await xlsxPlantilla('plantillas/inventario.xlsx', 'xl/worksheets/sheet3.xml', xml, Math.max(r, 6), `Inventario_de_Laboratorio-Taller${nomArea(area)}_${todayISO()}.xlsx`);
   toast(`Inventario exportado: ${rows.length} activos`);
 }
