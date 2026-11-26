@@ -26,11 +26,14 @@ const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLow
 
 // ---------- índices y cálculos
 let IX = {};
+const vivo = e => e.estado !== 'Dado de baja';
+const eqVivos = () => DB.t.equipos.filter(vivo);
 function reindex() {
   const t = DB.t;
-  IX = { activo: {}, equipo: {}, eqBy: {}, mBy: {}, mByEq: {}, fBy: {}, calc: {} };
-  t.activos.forEach(a => { IX.activo[a.id] = a; IX.eqBy[a.id] = []; IX.mBy[a.id] = []; });
-  t.equipos.forEach(e => { IX.equipo[e.id] = e; (IX.eqBy[e.activo_id] = IX.eqBy[e.activo_id] || []).push(e); });
+  IX = { activo: {}, equipo: {}, eqBy: {}, eqAllBy: {}, mBy: {}, mByEq: {}, fBy: {}, calc: {}, bajaDe: {} };
+  t.activos.forEach(a => { IX.activo[a.id] = a; IX.eqBy[a.id] = []; IX.eqAllBy[a.id] = []; IX.mBy[a.id] = []; });
+  t.equipos.forEach(e => { IX.equipo[e.id] = e; (IX.eqAllBy[e.activo_id] = IX.eqAllBy[e.activo_id] || []).push(e); if (vivo(e)) (IX.eqBy[e.activo_id] = IX.eqBy[e.activo_id] || []).push(e); });
+  [...(t.bajas || [])].sort((x, y) => x.fecha.localeCompare(y.fecha) || x.id - y.id).forEach(b => { if (b.equipo_id && !b.revertida) IX.bajaDe[b.equipo_id] = b; });
   t.mantenciones.forEach(m => {
     (IX.mBy[m.activo_id] = IX.mBy[m.activo_id] || []).push(m);
     if (m.equipo_id) (IX.mByEq[m.equipo_id] = IX.mByEq[m.equipo_id] || []).push(m);
@@ -150,7 +153,7 @@ function go(h) { location.hash = h; }
 async function render() {
   const h = location.hash.replace(/^#\/?/, '') || 'panel';
   const [name, ...args] = h.split('/').map(decodeURIComponent);
-  $$('.nav a').forEach(a => a.classList.toggle('on', a.dataset.r === name || (name === 'activo' && a.dataset.r === 'plan') || (name === 'equipo' && a.dataset.r === 'equipos') || (name === 'imprimir' && args[0] !== 'acta' && a.dataset.r === 'fichas') || (name === 'imprimir' && args[0] === 'acta' && a.dataset.r === 'traslados')));
+  $$('.nav a').forEach(a => a.classList.toggle('on', a.dataset.r === name || (name === 'activo' && a.dataset.r === 'plan') || (name === 'equipo' && a.dataset.r === 'equipos') || (name === 'imprimir' && !['acta', 'baja'].includes(args[0]) && a.dataset.r === 'fichas') || (name === 'imprimir' && args[0] === 'baja' && a.dataset.r === 'bajas') || (name === 'imprimir' && args[0] === 'acta' && a.dataset.r === 'traslados')));
   $('.side').classList.remove('open');
   document.body.classList.toggle('printing', name === 'imprimir');
   const fn = routes[name] || routes.panel;
@@ -166,13 +169,13 @@ routes.panel = () => {
   const A = DB.t.activos, cnt = { vencida: 0, porvencer: 0, aldia: 0, sin: 0, sinfecha: 0 };
   A.forEach(a => cnt[IX.calc[a.id].estado]++);
   const cal = A.filter(a => a.calibracion);
-  const calV = DB.t.equipos.filter(e => e.calibracion && ['vencida', 'sinreg'].includes(calEquipo(e).estadoCal)).length;
-  const calN = DB.t.equipos.filter(e => e.calibracion).length;
+  const calV = eqVivos().filter(e => e.calibracion && ['vencida', 'sinreg'].includes(calEquipo(e).estadoCal)).length;
+  const calN = eqVivos().filter(e => e.calibracion).length;
   const tot = A.length || 1;
   const prox = A.map(a => ({ a, c: IX.calc[a.id] })).filter(x => x.c.dias != null && !x.a.sin_recepcion).sort((x, y) => x.c.dias - y.c.dias);
   const venc = prox.filter(x => x.c.dias < 0).slice(0, 8);
   const pv = prox.filter(x => x.c.dias >= 0 && x.c.dias <= (C.DIAS_POR_VENCER || 30)).slice(0, 8);
-  const calEqAll = DB.t.equipos.filter(e => e.calibracion).map(e => calEquipo(e)).sort((x, y) => (x.diasCal ?? -99999) - (y.diasCal ?? -99999));
+  const calEqAll = eqVivos().filter(e => e.calibracion).map(e => calEquipo(e)).sort((x, y) => (x.diasCal ?? -99999) - (y.diasCal ?? -99999));
   const calRows = calEqAll.slice(0, 8);
   const row = x => `<tr class="click" data-go="#/activo/${esc(x.a.id)}"><td class="nm">${esc(x.a.nombre)}<div class="muted mono">${esc(x.a.id)} · ${esc(x.a.lugar || '')}</div></td><td class="c">${fmtD(x.c.prox)}</td><td class="num">${diasTxt(x.c.dias)}</td></tr>`;
   const lugs = lugaresOrden().map(l => {
@@ -188,7 +191,7 @@ routes.panel = () => {
   <a class="btn primary" href="#/plan?estado=vencida">Ver vencidas</a></div>
   <div class="kpis">
     <a class="kpi" href="#/plan"><div class="n">${A.length}</div><div class="l">Activos</div></a>
-    <a class="kpi" href="#/equipos"><div class="n">${DB.t.equipos.length}</div><div class="l">Equipos</div></a>
+    <a class="kpi" href="#/equipos"><div class="n">${eqVivos().length}</div><div class="l">Equipos</div></a>
     <a class="kpi bad" href="#/plan?estado=vencida"><div class="n">${cnt.vencida}</div><div class="l">Mantenciones vencidas</div></a>
     <a class="kpi warn" href="#/plan?estado=porvencer"><div class="n">${cnt.porvencer}</div><div class="l">Por vencer (${C.DIAS_POR_VENCER || 30} días)</div></a>
     <a class="kpi ok" href="#/plan?estado=aldia"><div class="n">${cnt.aldia}</div><div class="l">Al día</div></a>
@@ -274,13 +277,13 @@ function drawPlan() {
 // =====================================================================
 const invSt = { tab: '', q: '', key: 'nombre', dir: 1, area: '' };
 routes.inventario = () => {
-  const L = lugaresOrden().filter(l => DB.t.equipos.some(e => e.lugar === l.codigo) || DB.t.activos.some(a => a.lugar === l.codigo));
-  const total = DB.t.equipos.length;
+  const L = lugaresOrden().filter(l => eqVivos().some(e => e.lugar === l.codigo) || DB.t.activos.some(a => a.lugar === l.codigo));
+  const total = eqVivos().length;
   view().innerHTML = `
   <div class="head"><div><h1 class="title">Inventario de activos</h1><p class="sub">Cantidad de equipos por activo. El inventario por lugar cuenta los equipos según su ubicación.</p></div>
   </div>
   <div class="tabs" id="invTabs"><button data-t="" class="${invSt.tab === '' ? 'on' : ''}">General<span class="cnt">${total}</span></button>
-  ${L.map(l => `<button data-t="${esc(l.codigo)}" class="${invSt.tab === l.codigo ? 'on' : ''}">${esc(l.codigo)}<span class="cnt">${DB.t.equipos.filter(e => e.lugar === l.codigo).length}</span></button>`).join('')}</div>
+  ${L.map(l => `<button data-t="${esc(l.codigo)}" class="${invSt.tab === l.codigo ? 'on' : ''}">${esc(l.codigo)}<span class="cnt">${eqVivos().filter(e => e.lugar === l.codigo).length}</span></button>`).join('')}</div>
   <div class="toolbar"><input type="search" id="iq" placeholder="Filtrar activos" value="${esc(invSt.q)}"><select id="iarea">${areaOpts(invSt.area, 'Todas las áreas', [['none', 'Sin área asignada']])}</select></div>
   <div id="invTbl"></div>`;
   $$('#invTabs button').forEach(b => b.onclick = () => { invSt.tab = b.dataset.t; routes.inventario(); });
@@ -324,7 +327,7 @@ routes.equipos = () => {
   <div class="toolbar">
     <input type="search" id="eq" placeholder="Serie, marca, modelo, código o activo" value="${esc(eqSt.q)}">
     <select id="el">${lugarOpts(eqSt.lugar).replace('— Sin lugar —', 'Todos los lugares')}</select>
-    <select id="ee">${opts(['Bueno', 'Reparable', 'Malo', 'Dado de baja'], eqSt.estado, 'Todos los estados')}</select>
+    <select id="ee">${opts(['Bueno', 'Reparable', 'Malo', ['Dado de baja', 'Dados de baja']], eqSt.estado, 'En uso (todos los estados)')}</select>
     <select id="earea">${areaOpts(eqSt.area, 'Todas las áreas', [['none', 'Sin área asignada']])}</select>
     <select id="ed">${opts([['falta', 'Faltan datos (marca/modelo/serie)'], ['ok', 'Con datos completos'], ['cal', 'Con calibración (etiquetados)']], eqSt.datos, 'Todos')}</select>
   </div><div id="eqTbl"></div>`;
@@ -338,7 +341,7 @@ function filtrarEq() {
   return DB.t.equipos.map(e => ({ ...e, activo: (IX.activo[e.activo_id] || {}).nombre })).filter(e => {
     if (q && !norm(`${e.id} ${e.activo} ${e.marca} ${e.modelo} ${e.serie} ${e.codigo_inventario}`).includes(q)) return false;
     if (eqSt.lugar && e.lugar !== eqSt.lugar) return false;
-    if (eqSt.estado && e.estado !== eqSt.estado) return false;
+    if (eqSt.estado ? e.estado !== eqSt.estado : !vivo(e)) return false;
     if (eqSt.area && !tieneArea(e, eqSt.area)) return false;
     const full = e.marca && e.modelo && e.serie;
     if (eqSt.datos === 'falta' && full) return false;
@@ -397,7 +400,7 @@ routes.activo = id => {
       ${a.observaciones ? `<dt>Observaciones</dt><dd>${esc(a.observaciones)}</dd>` : ''}
     </dl></div>
   </div>
-  <div class="card" style="margin-top:16px"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">Equipos (${eqs.length})</h2></div>
+  <div class="card" style="margin-top:16px"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">Equipos (${eqs.length})</h2>${(IX.eqAllBy[id] || []).length > eqs.length ? `<span class="muted">${(IX.eqAllBy[id] || []).length - eqs.length} dado(s) de baja: ${(IX.eqAllBy[id] || []).filter(x => !vivo(x)).map(x => `<a class="mono" href="#/equipo/${esc(x.id)}">${esc(x.id)}</a>`).join(', ')}</span>` : ''}</div>
     ${eqs.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>ID</th><th>Marca</th><th>Modelo</th><th>Serie</th><th class="hide-m">Código</th><th>Lugar</th><th>Estado</th><th class="c">Última mant.</th></tr></thead><tbody>
     ${eqs.map(e => { const u = ultEquipo(e); return `<tr class="click" data-go="#/equipo/${esc(e.id)}"><td class="mono">${esc(e.id)}</td><td>${esc(e.marca || '—')}</td><td>${esc(e.modelo || '—')}</td><td class="mono">${esc(e.serie || '—')}</td><td class="mono hide-m">${esc(e.codigo_inventario || '')}</td><td>${esc(e.lugar || '—')}</td><td>${esc(e.estado || '')}</td><td class="c">${fmtD(u)}</td></tr>`; }).join('')}
     </tbody></table></div>` : '<div class="empty">Este activo no tiene equipos registrados</div>'}
@@ -447,7 +450,8 @@ routes.equipo = id => {
   <div class="crumb"><a href="#/equipos">Equipos</a> / <a href="#/activo/${esc(a.id)}">${esc(a.nombre)}</a> / ${esc(e.id)}</div>
   <div class="head"><div><h1 class="title">${esc(a.nombre)} <span class="muted mono" style="font-size:15px">${esc(e.id)}</span></h1>
   <p class="sub">${esc([e.marca, e.modelo].filter(Boolean).join(' ') || 'Marca y modelo sin registrar')} · Serie ${esc(e.serie || '—')}</p></div>
-  <div class="toolbar" style="margin:0"><button class="btn" id="btnEdit">Editar</button><a class="btn" href="#/imprimir/equipo/${esc(id)}">Ver ficha</a><button class="btn" id="btnTras">Trasladar</button><button class="btn primary" id="btnReg">Registrar mantención</button></div></div>
+  <div class="toolbar" style="margin:0"><button class="btn" id="btnEdit">Editar</button><a class="btn" href="#/imprimir/equipo/${esc(id)}">Ver ficha</a>${vivo(e) ? `<button class="btn" id="btnTras">Trasladar</button><a class="btn" href="#/bajas/${esc(id)}">Dar de baja</a><button class="btn primary" id="btnReg">Registrar mantención</button>` : `<button class="btn" id="btnRev">Revertir baja</button>`}</div></div>
+  ${vivo(e) ? '' : (() => { const b = IX.bajaDe[e.id]; return `<div class="card" style="margin-bottom:16px;border-left:4px solid #b3261e"><b>Equipo dado de baja</b>${b ? ` el ${fmtD(b.fecha)} · Motivo: ${esc(b.motivo)}${b.documento ? ' · Doc. ' + esc(b.documento) : ''} · <a href="#/imprimir/baja/${esc(b.lote)}">Acta de baja</a>` : ''}<div class="muted">No aparece en el plan, el inventario ni en las exportaciones. Su historial se conserva.</div></div>`; })()}
   <div class="grid g2">
     <div class="card"><h2>Ficha del equipo</h2><dl class="dl">
       <dt>Activo</dt><dd><a href="#/activo/${esc(a.id)}">${esc(a.nombre)}</a></dd>
@@ -468,8 +472,10 @@ routes.equipo = id => {
   <div class="card" style="margin-top:16px"><h2>Mantenciones y calibraciones (${ms.length})</h2>
    <p class="muted" style="margin-top:-6px">Incluye las registradas a este equipo y las registradas a todo el activo.</p>${mantTable(ms, true)}</div>`;
   $('#btnEdit').onclick = () => equipoForm(e);
-  $('#btnReg').onclick = () => mantForm({ activoId: e.activo_id, equipoId: id });
-  $('#btnTras').onclick = () => trasladoForm({ activoId: e.activo_id, equipoIds: [id] });
+  if (vivo(e)) {
+    $('#btnReg').onclick = () => mantForm({ activoId: e.activo_id, equipoId: id });
+    $('#btnTras').onclick = () => trasladoForm({ activoId: e.activo_id, equipoIds: [id] });
+  } else $('#btnRev').onclick = () => revertirBaja(e);
   bindTras(view());
   bindMant(view());
   drawFiles({ activo_id: e.activo_id, equipo_id: id });
@@ -733,7 +739,7 @@ function equipoForm(e, activoId) {
     <label>Código proyecto<input name="codigo_proyecto" value="${esc(e.codigo_proyecto)}"></label>
     <label>${esc(DB.cfg('etiqueta_fecha') || 'Fecha de llegada')}<input type="date" name="fecha_llegada" value="${esc(e.fecha_llegada || '')}"></label>
     <label>Lugar<select name="lugar">${lugarOpts(e.lugar)}</select></label>
-    <label>Estado<select name="estado">${opts(['Bueno', 'Reparable', 'Malo', 'Dado de baja'], e.estado)}</select></label>
+    <label>Estado<select name="estado" ${vivo(e) ? '' : 'disabled'}>${opts(vivo(e) ? ['Bueno', 'Reparable', 'Malo'] : ['Dado de baja'], e.estado)}</select>${vivo(e) ? '' : '<span class="muted" style="font-size:12px">Para reactivarlo usa "Revertir baja"</span>'}</label>
     <div class="full checks"><label><input type="checkbox" name="calibracion" ${e.calibracion ? 'checked' : ''}> Requiere calibración (equipo etiquetado con fecha de calibración)</label></div>
     <div class="full"><label style="margin-bottom:4px">Áreas de entrega</label><div class="checks">${Object.entries(AREAS).map(([k, v]) => `<label><input type="checkbox" name="area" value="${k}" ${(e.areas || []).includes(k) ? 'checked' : ''}> ${esc(v)}</label>`).join('')}</div></div>
     ${nuevo ? '' : `<label class="full">Activo al que pertenece<select name="activo_id">${opts(DB.t.activos.map(x => [x.id, `${x.id} · ${x.nombre}`]), e.activo_id)}</select></label>`}
@@ -744,10 +750,11 @@ function equipoForm(e, activoId) {
     $('#ok', card).onclick = () => guard(async () => {
       const fd = new FormData($('#f', card)), r = {};
       ['marca', 'modelo', 'serie', 'codigo_inventario', 'codigo_proyecto', 'fecha_llegada', 'lugar', 'estado', 'observaciones'].forEach(k => r[k] = (fd.get(k) || '').trim() || null);
+      if (!nuevo && !vivo(e)) r.estado = 'Dado de baja';
       r.calibracion = fd.get('calibracion') === 'on';
       r.areas = fd.getAll('area');
       if (nuevo) {
-        const ex = IX.eqBy[a.id] || [];
+        const ex = IX.eqAllBy[a.id] || [];
         const n = Math.max(0, ...ex.map(x => parseInt(String(x.id).split('-').pop()) || 0)) + 1;
         r.id = `${a.id}-${String(n).padStart(2, '0')}`; r.activo_id = a.id;
         await DB.insert('equipos', r);
@@ -758,7 +765,7 @@ function equipoForm(e, activoId) {
         const nuevoActivo = fd.get('activo_id');
         if (nuevoActivo && nuevoActivo !== e.activo_id) {
           r.activo_id = nuevoActivo;
-          const ex = IX.eqBy[nuevoActivo] || [];
+          const ex = IX.eqAllBy[nuevoActivo] || [];
           r.id = `${nuevoActivo}-${String(Math.max(0, ...ex.map(x => parseInt(String(x.id).split('-').pop()) || 0)) + 1).padStart(2, '0')}`;
           // mover también su historial propio
           for (const m of (IX.mByEq[e.id] || [])) await DB.update('mantenciones', m.id, { activo_id: nuevoActivo });
@@ -919,7 +926,7 @@ function fichaDocx(D, e, firma, logo) {
 // Exporta fichas Word en ZIP: Área/Sala/Activo/ficha.docx. Un equipo con varias áreas va en cada una.
 async function zipFichasArea(area, equipos, boxSel = '#zipProg') {
   const areas = area ? [area] : Object.keys(AREAS);
-  const base = equipos || DB.t.equipos;
+  const base = (equipos || DB.t.equipos).filter(vivo);
   const pares = [];
   for (const e of base) {
     const suyas = areas.filter(ar => tieneArea(e, ar));
@@ -955,14 +962,14 @@ async function zipFichasArea(area, equipos, boxSel = '#zipProg') {
 // CALIBRACIONES (equipos etiquetados)
 // =====================================================================
 async function exportCalibraciones() {
-  const rows = DB.t.equipos.filter(e => e.calibracion).map(e => calEquipo(e)).sort((x, y) => (x.diasCal ?? -99999) - (y.diasCal ?? -99999));
+  const rows = eqVivos().filter(e => e.calibracion).map(e => calEquipo(e)).sort((x, y) => (x.diasCal ?? -99999) - (y.diasCal ?? -99999));
   const X = await xlsx(), wb = X.utils.book_new();
   X.utils.book_append_sheet(wb, sheet(X, rows.map(x => ({ 'Código inventario': x.e.codigo_inventario, 'ID': x.e.id, 'Equipo': (IX.activo[x.e.activo_id] || {}).nombre, 'Marca': x.e.marca, 'Modelo': x.e.modelo, 'Serie': x.e.serie, 'Lugar': x.e.lugar,
     'Última calibración': dCell(x.ultCal), 'Próxima calibración': dCell(x.proxCal), 'Días': x.diasCal, 'Estado': EST[x.estadoCal][0] })), [20, 12, 34, 14, 18, 16, 10, 14, 14, 8, 12]), 'Calibraciones');
   X.writeFile(wb, `Calibraciones_${todayISO()}.xlsx`, { cellDates: true });
 }
 routes.calibraciones = () => {
-  const rows = DB.t.equipos.filter(e => e.calibracion).map(e => calEquipo(e)).sort((x, y) => (x.diasCal ?? -99999) - (y.diasCal ?? -99999));
+  const rows = eqVivos().filter(e => e.calibracion).map(e => calEquipo(e)).sort((x, y) => (x.diasCal ?? -99999) - (y.diasCal ?? -99999));
   const hist = DB.t.equipos.filter(e => !e.calibracion && (IX.mByEq[e.id] || []).some(m => m.tipo === 'Calibración')).length;
   view().innerHTML = `<div class="head"><div><h1 class="title">Calibraciones</h1><p class="sub">Equipos etiquetados con fecha de calibración según el instructivo (${rows.length}). ${hist} equipos más tienen calibraciones antiguas en su historial, que se conservan pero no se controlan.</p></div></div>
   <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Código inventario</th><th>Equipo</th><th>Marca / modelo</th><th class="hide-m">Serie</th><th>Lugar</th><th class="c">Última calibración</th><th class="c">Próxima</th><th class="num">Días</th><th>Estado</th></tr></thead><tbody>
@@ -1060,7 +1067,7 @@ routes.agregar = (pre) => {
       await DB.insert('activos', a); reindex();
     }
     const series = cant > 1 ? (f.elements.series.value || '').split('\n').map(x => x.trim()) : [val('serie')];
-    const base = Math.max(0, ...(IX.eqBy[a.id] || []).map(x => parseInt(String(x.id).split('-').pop()) || 0));
+    const base = Math.max(0, ...(IX.eqAllBy[a.id] || []).map(x => parseInt(String(x.id).split('-').pop()) || 0));
     const nuevos = Array.from({ length: cant }, (_, i) => ({ id: `${a.id}-${String(base + i + 1).padStart(2, '0')}`, activo_id: a.id, marca: val('marca'), modelo: val('modelo'), serie: series[i] || null,
       codigo_inventario: val('codigo_inventario'), codigo_proyecto: val('codigo_proyecto'), fecha_llegada: val('fecha_llegada'), lugar, estado: val('estado') || 'Bueno',
       calibracion: f.elements.calibracion.checked, areas, observaciones: val('observaciones') }));
@@ -1186,6 +1193,137 @@ function editarTraslado(t) {
     });
   });
 }
+// =====================================================================
+// BAJAS DE EQUIPOS (con historial y acta)
+// =====================================================================
+const MOTIVOS_BAJA = ['Daño irreparable', 'Obsolescencia', 'Fin de vida útil', 'Pérdida o robo', 'Traspaso a otra sede', 'Reparación no conveniente (costo)', 'Otro'];
+const bjSt = { q: '', motivo: '', anio: '', ver: 'vigentes' };
+const nuevoLoteBaja = () => 'B' + new Date().toISOString().slice(2, 10).replace(/-/g, '') + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+routes.bajas = (pre) => {
+  if (DB.faltaBajas) { view().innerHTML = `<h1 class="title">Dar de baja</h1><div class="card"><b>Falta crear la tabla de bajas en la base de datos.</b><p class="muted">Pídele a Claude que la cree (es un paso único) y recarga la página.</p></div>`; return; }
+  const lista = [];
+  view().innerHTML = `
+  <div class="head"><div><h1 class="title">Dar de baja</h1><p class="sub">El equipo sale del plan, el inventario y las exportaciones, pero su ficha, fotos e historial se conservan. Cada baja queda registrada con su acta.</p></div></div>
+  <div class="grid g2">
+    <div class="card"><h2>1. Equipos a dar de baja</h2>
+      <div class="form" style="grid-template-columns:1fr auto;align-items:end">
+        <label>Buscar equipo<input id="bq" list="bqList" placeholder="ID, serie, código o nombre"><datalist id="bqList">${eqVivos().map(e => `<option value="${esc(e.id + ' · ' + ((IX.activo[e.activo_id] || {}).nombre || '') + (e.serie ? ' · S/N ' + e.serie : '') + (e.codigo_inventario ? ' · ' + e.codigo_inventario : ''))}">`).join('')}</datalist></label>
+        <button type="button" class="btn" id="bAdd">Agregar</button></div>
+      <div id="bList" style="margin-top:12px"></div></div>
+    <div class="card"><h2>2. Datos de la baja</h2>
+      <form class="form" id="bf">
+        <label>Fecha de baja<input type="date" name="fecha" value="${todayISO()}" required></label>
+        <label>Motivo<select name="motivo">${opts(MOTIVOS_BAJA, 'Daño irreparable')}</select></label>
+        <label class="full">Detalle / diagnóstico<textarea name="detalle" style="min-height:70px" placeholder="Qué le pasó al equipo, evaluación técnica, etc."></textarea></label>
+        <label>N° documento / resolución / memo<input name="documento"></label>
+        <label>Autorizado por<input name="autorizado_por" placeholder="Ej: Director de área"></label>
+        <label>Responsable<input name="responsable" value="${esc(DB.cfg('responsable') || '')}"></label>
+        <label>Respaldo (foto, informe, PDF)<input type="file" name="archivo" accept=".pdf,image/*"></label>
+      </form>
+      <div class="form-actions"><button type="button" class="btn danger" id="bOk">Dar de baja</button></div>
+      <div id="bRes"></div></div>
+  </div>
+  <div class="card" style="margin-top:16px"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">Historial de bajas</h2></div>
+    <div class="toolbar"><input type="search" id="hq" placeholder="Equipo, serie, código, motivo o documento" value="${esc(bjSt.q)}">
+      <select id="hm">${opts(MOTIVOS_BAJA, bjSt.motivo, 'Todos los motivos')}</select>
+      <select id="ha">${opts([...new Set((DB.t.bajas || []).map(b => b.fecha.slice(0, 4)))].sort().reverse(), bjSt.anio, 'Todos los años')}</select>
+      <select id="hv">${opts([['vigentes', 'Vigentes'], ['revertidas', 'Revertidas'], ['todas', 'Todas']], bjSt.ver)}</select></div>
+    <div id="hTbl"></div></div>`;
+  const drawList = () => {
+    $('#bList').innerHTML = lista.length ? `<table class="tbl"><thead><tr><th>ID</th><th>Equipo</th><th>Serie</th><th>Lugar</th><th></th></tr></thead><tbody>${lista.map((e, i) => `<tr><td class="mono">${esc(e.id)}</td><td class="nm">${esc((IX.activo[e.activo_id] || {}).nombre || '')}<div class="muted">${esc([e.marca, e.modelo].filter(Boolean).join(' '))}</div></td><td class="mono">${esc(e.serie || '—')}</td><td>${esc(e.lugar || '—')}</td><td><button class="btn sm" data-q="${i}">Quitar</button></td></tr>`).join('')}</tbody></table>`
+      : '<div class="empty">Busca y agrega uno o más equipos</div>';
+    $$('[data-q]', $('#bList')).forEach(b => b.onclick = () => { lista.splice(+b.dataset.q, 1); drawList(); });
+    $('#bOk').textContent = lista.length > 1 ? `Dar de baja (${lista.length} equipos)` : 'Dar de baja';
+  };
+  const add = id => { const e = IX.equipo[id]; if (!e || !vivo(e)) return toast('Elige un equipo en uso de la lista', 'error'); if (!lista.includes(e)) lista.push(e); $('#bq').value = ''; drawList(); };
+  $('#bAdd').onclick = () => add(($('#bq').value.match(/^A-\d+-\d+/) || [])[0]);
+  $('#bq').onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); $('#bAdd').click(); } };
+  if (pre) add(pre); else drawList();
+  $('#bOk').onclick = () => guard(async () => {
+    if (!lista.length) return toast('Agrega al menos un equipo', 'error');
+    const f = $('#bf'); if (!f.reportValidity()) return;
+    const fd = new FormData(f), v = k => (fd.get(k) || '').trim() || null;
+    if (fd.get('motivo') === 'Otro' && !v('detalle')) return toast('Si el motivo es "Otro", explica en el detalle', 'error');
+    if (!confirm(`¿Dar de baja ${lista.length === 1 ? 'el equipo ' + lista[0].id : lista.length + ' equipos'}? Saldrá${lista.length > 1 ? 'n' : ''} del plan y del inventario (queda en el historial y se puede revertir).`)) return;
+    const box = $('#bRes'); box.innerHTML = `<div class="prog-bar" style="margin-top:12px"><span id="bpb" style="width:5%"></span></div><div id="bpt" class="muted" style="margin-top:6px">Guardando…</div>`;
+    const paso = (p, t) => { $('#bpb').style.width = p + '%'; $('#bpt').textContent = t; };
+    const lote = nuevoLoteBaja();
+    let archivo = null; const file = fd.get('archivo');
+    if (file && file.size) { paso(15, 'Subiendo respaldo…'); archivo = await DB.uploadFile(file, 'bajas'); }
+    paso(35, 'Registrando bajas…');
+    await DB.insert('bajas', lista.map(e => ({ lote, equipo_id: e.id, activo_id: e.activo_id, fecha: v('fecha'), motivo: fd.get('motivo'), detalle: v('detalle'), documento: v('documento'),
+      autorizado_por: v('autorizado_por'), responsable: v('responsable'), archivo_path: archivo,
+      datos: { activo: (IX.activo[e.activo_id] || {}).nombre, marca: e.marca, modelo: e.modelo, serie: e.serie, codigo_inventario: e.codigo_inventario, lugar: e.lugar, estado_anterior: e.estado, areas: e.areas || [] } })));
+    for (let i = 0; i < lista.length; i++) { paso(40 + 50 * (i + 1) / lista.length, `Actualizando equipo ${i + 1} de ${lista.length}…`); await DB.update('equipos', lista[i].id, { estado: 'Dado de baja' }); }
+    reindex(); for (const aid of new Set(lista.map(e => e.activo_id))) await recalcAreasActivo(aid); reindex();
+    paso(100, 'Listo');
+    toast(lista.length === 1 ? 'Equipo dado de baja' : `${lista.length} equipos dados de baja`);
+    go('#/imprimir/baja/' + lote);
+  });
+  const drawHist = () => {
+    const q = norm(bjSt.q);
+    const rows = [...(DB.t.bajas || [])].filter(b => (bjSt.ver === 'todas' || (bjSt.ver === 'revertidas') === !!b.revertida) && (!bjSt.motivo || b.motivo === bjSt.motivo) && (!bjSt.anio || b.fecha.startsWith(bjSt.anio))
+      && (!q || norm(`${b.equipo_id} ${b.lote} ${b.motivo} ${b.documento} ${b.detalle} ${JSON.stringify(b.datos || {})}`).includes(q))).sort((x, y) => y.fecha.localeCompare(x.fecha) || y.id - x.id);
+    $('#hTbl').innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr><th class="c">Fecha</th><th>ID</th><th>Equipo</th><th class="hide-m">Marca / modelo · serie</th><th class="hide-m">Código</th><th>Motivo</th><th class="hide-m">Documento</th><th></th></tr></thead><tbody>
+      ${rows.map(b => { const d = b.datos || {}; return `<tr><td class="c">${fmtD(b.fecha)}</td><td class="mono">${b.equipo_id ? `<a href="#/equipo/${esc(b.equipo_id)}">${esc(b.equipo_id)}</a>` : '—'}</td><td class="nm">${esc(d.activo || (IX.activo[b.activo_id] || {}).nombre || '')}${b.revertida ? ` <span class="tag">Revertida ${fmtD(b.fecha_reversion)}</span>` : ''}</td>
+        <td class="hide-m">${esc([d.marca, d.modelo].filter(Boolean).join(' ') || '—')}${d.serie ? '<div class="muted mono">S/N ' + esc(d.serie) + '</div>' : ''}</td><td class="mono hide-m">${esc(d.codigo_inventario || '')}</td><td>${esc(b.motivo)}${b.detalle ? `<div class="muted" style="font-size:12px">${esc(b.detalle.slice(0, 80))}</div>` : ''}</td><td class="hide-m">${esc(b.documento || '')}</td>
+        <td style="white-space:nowrap"><a class="btn sm" href="#/imprimir/baja/${esc(b.lote)}">Acta</a>${b.archivo_path ? ` <button class="btn sm" data-arch="${esc(b.archivo_path)}">Respaldo</button>` : ''}${!b.revertida && b.equipo_id && IX.equipo[b.equipo_id] && !vivo(IX.equipo[b.equipo_id]) ? ` <button class="btn sm" data-rev="${esc(b.equipo_id)}">Revertir</button>` : ''}</td></tr>`; }).join('')}
+      </tbody></table>${rows.length ? '' : '<div class="empty">Sin bajas registradas</div>'}</div><div class="count">${rows.length} registro(s)</div>`;
+    $$('[data-rev]', $('#hTbl')).forEach(b => b.onclick = () => revertirBaja(IX.equipo[b.dataset.rev]));
+    $$('[data-arch]', $('#hTbl')).forEach(b => b.onclick = () => guard(async () => { const u = await DB.fileUrl(b.dataset.arch); u ? window.open(u, '_blank') : toast('No se encontró el archivo', 'error'); }));
+  };
+  const bind = (id, k) => $(id).oninput = ev => { bjSt[k] = ev.target.value; drawHist(); };
+  bind('#hq', 'q'); bind('#hm', 'motivo'); bind('#ha', 'anio'); bind('#hv', 'ver');
+  drawHist();
+};
+function revertirBaja(e) {
+  const b = IX.bajaDe[e.id];
+  openModal(`<h2>Revertir baja de ${esc(e.id)}</h2><p class="muted">El equipo vuelve a estar en uso: aparece otra vez en el plan, el inventario y las exportaciones. La baja queda en el historial marcada como "revertida".</p>
+  <form class="form" id="rf"><label>Fecha<input type="date" name="fecha" value="${todayISO()}"></label><label>Estado al reactivar<select name="estado">${opts(['Bueno', 'Reparable', 'Malo'], (b && b.datos && b.datos.estado_anterior && b.datos.estado_anterior !== 'Dado de baja') ? b.datos.estado_anterior : 'Bueno')}</select></label>
+  <label class="full">Motivo de la reversión<textarea name="motivo" style="min-height:60px" placeholder="Ej: se dio de baja por error, se logró reparar…"></textarea></label></form>
+  <div class="form-actions"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="ok">Revertir baja</button></div>`, card => {
+    $('#ok', card).onclick = () => guard(async () => {
+      const fd = new FormData($('#rf', card));
+      if (!(fd.get('motivo') || '').trim()) return toast('Indica el motivo de la reversión', 'error');
+      await DB.update('equipos', e.id, { estado: fd.get('estado') });
+      if (b) await DB.update('bajas', b.id, { revertida: true, fecha_reversion: fd.get('fecha') || todayISO(), motivo_reversion: fd.get('motivo').trim() });
+      reindex(); await recalcAreasActivo(e.activo_id); reindex(); closeModal(); toast('Baja revertida: el equipo vuelve a estar en uso'); render();
+    });
+  });
+}
+async function actaBaja(lote) {
+  const rows = (DB.t.bajas || []).filter(b => b.lote === lote).sort((a, b) => String(a.equipo_id).localeCompare(String(b.equipo_id), 'es', { numeric: true }));
+  if (!rows.length) { view().innerHTML = '<div class="empty">Acta no encontrada</div>'; return; }
+  const b = rows[0];
+  const firma = await DB.fileUrl(DB.cfg('firma')), logo = await DB.fileUrl(DB.cfg('logo'));
+  const firmaResp = firma && b.responsable && norm(b.responsable) === norm(DB.cfg('responsable'));
+  view().innerHTML = `<div class="print-tools no-print"><a class="btn" href="#/bajas">← Volver</a><button class="btn primary" onclick="window.print()">Imprimir / Guardar PDF</button><span class="muted">Acta ${esc(lote)} · ${rows.length} equipo(s)${rows.some(r => r.revertida) ? ' · contiene bajas revertidas' : ''}</span></div>
+  <div class="ficha acta">
+    <div class="fhead">${logo ? `<img src="${logo}" alt="">` : `<span class="inst">${esc(DB.cfg('institucion') || 'INACAP')}</span>`}</div>
+    <table><tr><td class="ttl" colspan="4">ACTA DE BAJA DE EQUIPOS</td></tr>
+      <tr><td class="k">N° ACTA</td><td>${esc(lote)}</td><td class="k">FECHA</td><td>${fmtD(b.fecha).replace(/-/g, '/')}</td></tr>
+      <tr><td class="k">ÁREA</td><td>${esc(DB.cfg('area') || '')}</td><td class="k">SEDE</td><td>${esc(DB.cfg('sede') || '')}</td></tr>
+      <tr><td class="k">MOTIVO</td><td>${esc(b.motivo.toUpperCase())}</td><td class="k">DOCUMENTO</td><td>${esc(b.documento || '')}</td></tr>
+      ${b.detalle ? `<tr><td class="k">DETALLE</td><td colspan="3">${esc(b.detalle).replace(/\n/g, '<br>')}</td></tr>` : ''}</table>
+    <table class="hist"><thead><tr><th>N°</th><th>ID</th><th>EQUIPO</th><th>MARCA / MODELO</th><th>SERIE</th><th>CÓDIGO INVENTARIO</th><th>LUGAR</th><th>ESTADO ANTERIOR</th></tr></thead><tbody>
+    ${rows.map((r, i) => { const d = r.datos || {}; return `<tr><td>${i + 1}</td><td>${esc(r.equipo_id || '')}</td><td>${esc(d.activo || '')}${r.revertida ? ' (revertida)' : ''}</td><td>${esc([d.marca, d.modelo].filter(Boolean).join(' / '))}</td><td>${esc(d.serie || '')}</td><td>${esc(d.codigo_inventario || '')}</td><td>${esc(d.lugar || '')}</td><td>${esc(d.estado_anterior || '')}</td></tr>`; }).join('')}
+    </tbody></table>
+    <div class="firmas">
+      <div class="firma">${firmaResp ? `<img src="${firma}" alt="Firma">` : '<div style="height:18mm"></div>'}<div class="line">${esc(b.responsable || '')}</div><div>Responsable</div></div>
+      <div class="firma"><div style="height:18mm"></div><div class="line">${esc(b.autorizado_por || '')}</div><div>Autorizado por</div></div>
+    </div>
+  </div>`;
+}
+async function exportBajas() {
+  const X = await xlsx(), wb = X.utils.book_new();
+  const rows = [...(DB.t.bajas || [])].sort((a, b) => b.fecha.localeCompare(a.fecha)).map(b => { const d = b.datos || {}; return {
+    'Acta': b.lote, 'Fecha baja': dCell(b.fecha), 'ID equipo': b.equipo_id, 'Activo': d.activo, 'Marca': d.marca, 'Modelo': d.modelo, 'Serie': d.serie, 'Código inventario': d.codigo_inventario,
+    'Lugar': d.lugar, 'Estado anterior': d.estado_anterior, 'Motivo': b.motivo, 'Detalle': b.detalle, 'Documento': b.documento, 'Autorizado por': b.autorizado_por, 'Responsable': b.responsable,
+    'Revertida': b.revertida ? 'Sí' : '', 'Fecha reversión': dCell(b.fecha_reversion), 'Motivo reversión': b.motivo_reversion }; });
+  X.utils.book_append_sheet(wb, sheet(X, rows, [16, 12, 12, 34, 14, 14, 16, 20, 12, 12, 22, 40, 18, 20, 20, 9, 12, 30]), 'Bajas');
+  X.writeFile(wb, `Historial_Bajas_${todayISO()}.xlsx`, { cellDates: true });
+}
+
 const trSt = { q: '', lugar: '', tipo: '', desde: '', hasta: '' };
 routes.traslados = () => {
   const pend = (DB.t.traslados || []).filter(pendienteRetorno);
@@ -1284,13 +1422,13 @@ routes.fichas = () => {
   </div>
   <div class="grid g2">
     <div class="card"><h2>Fichas de registro por equipo</h2><p class="muted">Formato "Ficha de registro de mantenimiento de equipo", una por equipo, con tu firma.</p>
-      <div class="form" style="grid-template-columns:1fr"><label>Equipo<input id="fe" list="feList" placeholder="ID, serie, código o nombre"><datalist id="feList">${DB.t.equipos.map(e => `<option value="${esc(e.id + ' · ' + ((IX.activo[e.activo_id] || {}).nombre || '') + (e.serie ? ' · S/N ' + e.serie : ''))}">`).join('')}</datalist></label>
+      <div class="form" style="grid-template-columns:1fr"><label>Equipo<input id="fe" list="feList" placeholder="ID, serie, código o nombre"><datalist id="feList">${eqVivos().map(e => `<option value="${esc(e.id + ' · ' + ((IX.activo[e.activo_id] || {}).nombre || '') + (e.serie ? ' · S/N ' + e.serie : ''))}">`).join('')}</datalist></label>
       <button class="btn" id="goE">Ficha de este equipo</button>
       <label>Activo<select id="fa">${opts(DB.t.activos.map(a => [a.id, `${a.id} · ${a.nombre} (${(IX.eqBy[a.id] || []).length})`]), '', 'Elegir activo…')}</select></label>
       <button class="btn" id="goA">Fichas de este activo</button>
       <label>Lugar<select id="fl">${lugarOpts('').replace('— Sin lugar —', 'Elegir lugar…')}</select></label>
       <button class="btn" id="goL">Fichas de todos los equipos de este lugar</button>
-      <button class="btn dark" id="goT">Todas las fichas (${DB.t.equipos.length} equipos)</button></div></div>
+      <button class="btn dark" id="goT">Todas las fichas (${eqVivos().length} equipos)</button></div></div>
     <div class="card"><h2>Informes generales</h2><p class="muted">Plan de mantención e inventario completos, listos para imprimir o exportar.</p>
       <div class="form" style="grid-template-columns:1fr">
       <a class="btn" href="#/imprimir/informe-plan">Plan de mantención (imprimir)</a>
@@ -1299,16 +1437,17 @@ routes.fichas = () => {
       <button class="btn" id="xInv">Inventario (Excel, formato oficial)</button>
       <button class="btn" id="xHist">Historial completo de mantenciones (Excel)</button>
       <button class="btn" id="xCal">Calibraciones (Excel)</button>
-      <button class="btn" id="xTr">Registro de traslados (Excel)</button></div></div>
+      <button class="btn" id="xTr">Registro de traslados (Excel)</button>
+      <button class="btn" id="xBj">Historial de bajas (Excel)</button></div></div>
   </div>`;
   $('#goA').onclick = () => $('#fa').value ? go('#/imprimir/activo/' + $('#fa').value) : toast('Elige un activo', 'error');
   $('#goL').onclick = () => $('#fl').value ? go('#/imprimir/lugar/' + encodeURIComponent($('#fl').value)) : toast('Elige un lugar', 'error');
   $('#goT').onclick = () => go('#/imprimir/todos');
   $('#goE').onclick = () => { const id = ($('#fe').value.match(/^A-\d+-\d+/) || [])[0]; id && DB.t.equipos.some(e => e.id === id) ? go('#/imprimir/equipo/' + id) : toast('Elige un equipo de la lista', 'error'); };
-  $('#xCal').onclick = () => guard(exportCalibraciones); $('#xTr').onclick = () => guard(exportTraslados);
+  $('#xCal').onclick = () => guard(exportCalibraciones); $('#xTr').onclick = () => guard(exportTraslados); $('#xBj').onclick = () => guard(exportBajas);
   $('#xPlan').onclick = () => guard(() => exportPlan()); $('#xInv').onclick = () => guard(() => exportInventario()); $('#xHist').onclick = () => guard(exportHist);
   const selA = $('#selArea'), need = () => { if (!selA.value) { toast('Elige un área', 'error'); return false; } return true; };
-  selA.onchange = () => { const n = DB.t.equipos.filter(e => tieneArea(e, selA.value)).length; $('#areaInfo').textContent = selA.value ? `${n} equipos · ${DB.t.activos.filter(a => tieneArea(a, selA.value)).length} activos` : ''; };
+  selA.onchange = () => { const n = eqVivos().filter(e => tieneArea(e, selA.value)).length; $('#areaInfo').textContent = selA.value ? `${n} equipos · ${DB.t.activos.filter(a => tieneArea(a, selA.value)).length} activos` : ''; };
   $('#aPrint').onclick = () => need() && go('#/imprimir/area/' + selA.value);
   $('#aPlan').onclick = () => need() && guard(() => exportPlan(selA.value));
   $('#aInv').onclick = () => need() && guard(() => exportInventario(selA.value));
@@ -1320,12 +1459,13 @@ routes.imprimir = async (kind, arg) => {
   if (kind === 'informe-plan') return informePlan();
   if (kind === 'informe-inventario') return informeInv(arg || '');
   if (kind === 'acta') return actaTraslado(arg);
+  if (kind === 'baja') return actaBaja(arg);
   let eqs = [];
   if (kind === 'equipo') eqs = [IX.equipo[arg]].filter(Boolean);
   if (kind === 'activo') eqs = IX.eqBy[arg] || [];
-  if (kind === 'lugar') eqs = DB.t.equipos.filter(e => e.lugar === arg);
-  if (kind === 'todos') eqs = [...DB.t.equipos];
-  if (kind === 'area') eqs = DB.t.equipos.filter(e => tieneArea(e, arg));
+  if (kind === 'lugar') eqs = eqVivos().filter(e => e.lugar === arg);
+  if (kind === 'todos') eqs = eqVivos();
+  if (kind === 'area') eqs = eqVivos().filter(e => tieneArea(e, arg));
   eqs.sort((x, y) => x.id.localeCompare(y.id, 'es', { numeric: true }));
   const back = kind === 'equipo' ? `#/equipo/${arg}` : '#/fichas';
   const firma = await DB.fileUrl(DB.cfg('firma')), logo = await DB.fileUrl(DB.cfg('logo'));

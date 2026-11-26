@@ -2,7 +2,7 @@
 // Capa de datos: Supabase (si está configurado) o modo local
 // Todas las tablas se cargan en memoria (DB.t.<tabla>) al iniciar.
 // =====================================================================
-const TABLES = ['lugares', 'activos', 'equipos', 'mantenciones', 'archivos', 'config', 'traslados'];
+const TABLES = ['lugares', 'activos', 'equipos', 'mantenciones', 'archivos', 'config', 'traslados', 'bajas'];
 const PK = { lugares: 'codigo', config: 'clave' };
 const LS_KEY = 'planMantencion.v2';
 
@@ -46,7 +46,7 @@ const DB = {
       let all = [], from = 0, step = 1000;
       while (true) {
         const { data, error } = await this.sb.from(tbl).select('*').range(from, from + step - 1);
-        if (error) throw error;
+        if (error) { if (tbl === 'bajas') { this.faltaBajas = true; break; } throw error; }
         all = all.concat(data);
         if (data.length < step) break;
         from += step;
