@@ -394,6 +394,7 @@ function shortDesc(d) {
   if (!d) return '';
   const chk = DB.cfg('checklist');
   if (chk && d.trim() === chk.trim()) return 'Mantención preventiva con checklist (REV-A, REV-B, REV-C, PRFG)';
+  if (chk && d.trim().startsWith(chk.trim())) return 'Mantención preventiva con checklist (REV-A, REV-B, REV-C, PRFG)' + d.trim().slice(chk.trim().length).replace(/^\s*\n/, ' ');
   return d.length > 220 ? d.slice(0, 220) + '…' : d;
 }
 function bindMant(root) {
