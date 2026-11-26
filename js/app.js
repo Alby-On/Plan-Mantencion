@@ -1300,7 +1300,7 @@ async function xlsxPlantilla(url, sheetPath, rowsXml, last, nombre) {
   const buf = await fetch(url, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('No se encontró la plantilla ' + url); return r.arrayBuffer(); });
   const zip = await JSZip.loadAsync(buf);
   const sh = await zip.file(sheetPath).async('string');
-  zip.file(sheetPath, sh.replace('{{ROWS}}', rowsXml).replace(/\{\{LAST\}\}/g, last));
+  zip.file(sheetPath, sh.replace('{{ROWS}}', rowsXml).replace(/\{\{LAST\}\}/g, last).replace(/<f ca="1">TODAY\(\)<\/f><v>\d+<\/v>/, `<v>${xSerial(todayISO())}</v>`));
   const wb = await zip.file('xl/workbook.xml').async('string');
   zip.file('xl/workbook.xml', wb.replace(/\{\{LAST\}\}/g, last));
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
@@ -1321,7 +1321,7 @@ async function exportPlan(area) {
   const chkSt = [17, 17, 18, 18, 18, 18, 17, 17, 17];
   const ap = v => v ? 129 : 27;
   const styles = [38, 39, 86, 40, 41, 41, 42, 43, 25, 71, 20, 20, 14, 15, 16, ...chkSt, 19, v => v ? 128 : 27, ap, ap];
-  const meses = { Mensual: 1, Semestral: 6, Anual: 12 };
+  const avance = k => { const v = [k[0], k[6], k[8]].map(Number); return v.every(isFinite) ? Math.round((v[0] + v[1] + v[2]) / 3 * 1000) / 1000 : ''; };
   let r = 2;
   const xml = acts.map(a => {
     r++;
@@ -1329,9 +1329,9 @@ async function exportPlan(area) {
     const cal = a.calibracion || (IX.eqBy[a.id] || []).some(e => e.calibracion);
     const vals = [a.codigo_peoplesoft || '', a.nombre, a.especificacion || '', c.ultM ? c.ultM.descripcion || '' : '', a.frecuencia || '', a.prioridad || '',
       c.ult ? { d: c.ult } : '', c.ultM ? (c.ultM.realizada_por || DB.cfg('responsable') || 'Jaime Jimenez') : '',
-      c.ult ? { f: `EDATE(G${r},${meses[a.frecuencia] || 12})` } : '', c.ult ? { f: `I${r}-$I$1` } : '',
+      c.prox ? { d: c.prox } : '', c.dias ?? '',
       cal ? 'Aplica Calibración' : 'No Aplica Calibración', a.instructivo || '', lugarPlan(a.lugar), c.nEq ?? 0, a.cantidad_estandar ?? '',
-      ...chk.map(v => v == null ? '' : v), { f: `(P${r}+V${r}+X${r})/3` },
+      ...chk.map(v => v == null ? '' : v), avance(chk),
       aplica(a, 'AER', 'carrera_ar'), aplica(a, 'EN', 'carrera_en'), aplica(a, 'ME', 'carrera_me')];
     return xRow(r, cols, styles, vals, 'ht="135" customHeight="1" thickTop="1" thickBot="1"');
   }).join('');
@@ -1349,7 +1349,7 @@ async function exportInventario(area) {
   const xml = rows.map(x => {
     r++; const a = x._a;
     const vals = [sinCod(x.codigo) ? 'SC/PD' : x.codigo, x.nombre, aplica(a, 'AER', 'carrera_ar'), aplica(a, 'EN', 'carrera_en'), aplica(a, 'ME', 'carrera_me'),
-      x.especificacion || '', (ex[a.id] || {}).car || '', a.asignaturas || '', lugarInv(a.lugar), x.cant, x.necesaria ?? '', { f: `MAX(K${r}-J${r}, 0)` },
+      x.especificacion || '', (ex[a.id] || {}).car || '', a.asignaturas || '', lugarInv(a.lugar), x.cant, x.necesaria ?? '', x.necesaria != null ? Math.max(x.necesaria - x.cant, 0) : '',
       n0(x.bueno), n0(x.rep), n0(x.malo), x.valor ?? '', x.valor != null ? Math.round(x.valor * x.cant * 100) / 100 : '', a.observaciones || ''];
     return xRow(r, cols, styles, vals, 'ht="60" customHeight="1"');
   }).join('');
