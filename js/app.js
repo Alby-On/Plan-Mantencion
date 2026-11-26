@@ -90,6 +90,17 @@ const diasTxt = d => d == null ? '—' : (d < 0 ? `${d}` : `${d}`);
 const lugarNombre = c => { const l = DB.t.lugares.find(x => x.codigo === c); return l && l.nombre ? `${c} · ${l.nombre}` : (c || '—'); };
 const lugaresOrden = () => [...DB.t.lugares].sort((a, b) => (a.orden ?? 100) - (b.orden ?? 100) || a.codigo.localeCompare(b.codigo));
 const carreras = a => [a.carrera_ar && 'AR', a.carrera_en && 'EN', a.carrera_me && 'ME'].filter(Boolean);
+const AREAS = { EN: 'Área Energía', ME: 'Área Mecánica - Ruta Mecatrónica', AER: 'Área Automatización, Electrónica y Robótica' };
+const AREA_CARPETA = { EN: ['Area Energia', 'Fichas tecnicas'], ME: ['Area Mecanica - Ruta Mecatronica', 'Fichas Tecnicas'], AER: ['Area Automatización y Robotica', 'Fichas de equipos'] };
+const areaTags = arr => (arr || []).map(a => `<span class="tag area-${a}" title="${esc(AREAS[a] || a)}">${esc(a)}</span>`).join('');
+const areaOpts = (sel, blank, extra) => opts(Object.entries(AREAS).concat(extra || []), sel, blank);
+const tieneArea = (x, area) => area === 'none' ? !(x.areas || []).length : (x.areas || []).includes(area);
+async function recalcAreasActivo(aid) {
+  const set = new Set(); (IX.eqBy[aid] || DB.t.equipos.filter(e => e.activo_id === aid)).forEach(e => (e.areas || []).forEach(a => set.add(a)));
+  const areas = Object.keys(AREAS).filter(a => set.has(a));
+  const a = DB.t.activos.find(x => x.id === aid);
+  if (a && JSON.stringify(a.areas || []) !== JSON.stringify(areas)) await DB.update('activos', aid, { areas });
+}
 
 // ---------- UI utilidades
 function toast(msg, kind) {
@@ -199,10 +210,10 @@ function qparams() { const q = location.hash.split('?')[1] || ''; return Object.
 // =====================================================================
 // PLAN DE MANTENCIÓN (por activo)
 // =====================================================================
-const planSt = { key: 'dias', dir: 1, q: '', lugar: '', estado: '', carrera: '', prio: '', cal: '' };
+const planSt = { key: 'dias', dir: 1, q: '', lugar: '', estado: '', carrera: '', prio: '', cal: '', area: '' };
 routes.plan = () => {
   const qp = qparams();
-  if (Object.keys(qp).length) { Object.assign(planSt, { q: '', lugar: '', estado: '', carrera: '', prio: '', cal: '' }, qp); history.replaceState(null, '', '#/plan'); }
+  if (Object.keys(qp).length) { Object.assign(planSt, { q: '', lugar: '', estado: '', carrera: '', prio: '', cal: '', area: '' }, qp); history.replaceState(null, '', '#/plan'); }
   view().innerHTML = `
   <div class="head"><div><h1 class="title">Plan de mantención</h1><p class="sub">Un registro por activo. La próxima fecha se calcula con la última mantención y la frecuencia.</p></div>
   <div class="toolbar" style="margin:0"><button class="btn" id="btnXls">Exportar Excel</button><a class="btn" href="#/imprimir/informe-plan">Imprimir</a><button class="btn primary" id="btnNewA">+ Nuevo activo</button></div></div>
@@ -212,11 +223,12 @@ routes.plan = () => {
     <select id="festado">${opts([['vencida', 'Vencidas'], ['porvencer', 'Por vencer'], ['aldia', 'Al día'], ['sin', 'Sin recepción'], ['sinfecha', 'Sin registro']], planSt.estado, 'Todos los estados')}</select>
     <select id="fcarrera">${opts([['ar', 'Automatización y Robótica'], ['en', 'Energía'], ['me', 'Mecatrónica']], planSt.carrera, 'Todas las carreras')}</select>
     <select id="fprio">${opts([['A', 'Prioridad A'], ['B', 'Prioridad B'], ['C', 'Prioridad C']], planSt.prio, 'Toda prioridad')}</select>
+    <select id="farea">${areaOpts(planSt.area, 'Todas las áreas', [['none', 'Sin área asignada']])}</select>
     <select id="fcal">${opts([['1', 'Solo con calibración']], planSt.cal, 'Con y sin calibración')}</select>
   </div>
   <div id="planTbl"></div>`;
   const bind = (id, k) => $(id).oninput = e => { planSt[k] = e.target.value; drawPlan(); };
-  bind('#fq', 'q'); bind('#flugar', 'lugar'); bind('#festado', 'estado'); bind('#fcarrera', 'carrera'); bind('#fprio', 'prio'); bind('#fcal', 'cal');
+  bind('#fq', 'q'); bind('#flugar', 'lugar'); bind('#festado', 'estado'); bind('#fcarrera', 'carrera'); bind('#fprio', 'prio'); bind('#fcal', 'cal'); bind('#farea', 'area');
   $('#btnNewA').onclick = () => activoForm();
   $('#btnXls').onclick = () => guard(exportPlan);
   drawPlan();
@@ -231,6 +243,7 @@ function planRows() {
     if (planSt.carrera && !a['carrera_' + planSt.carrera]) return false;
     if (planSt.prio && a.prioridad !== planSt.prio) return false;
     if (planSt.cal && !a.calibracion) return false;
+    if (planSt.area && !tieneArea(a, planSt.area)) return false;
     return true;
   }).map(a => ({ ...a, ...IX.calc[a.id], _a: a }));
 }
@@ -243,7 +256,7 @@ function drawPlan() {
   </tr></thead><tbody>
   ${rows.map(r => `<tr class="click" data-go="#/activo/${esc(r.id)}">
     <td class="mono">${esc(r.id)}</td>
-    <td><div class="nm">${esc(r.nombre)}</div><div class="spec">${carreras(r).map(x => `<span class="tag">${x}</span>`).join('')}${r.codigo_peoplesoft ? `<span class="mono">${esc(r.codigo_peoplesoft)}</span>` : ''}</div></td>
+    <td><div class="nm">${esc(r.nombre)}</div><div class="spec">${areaTags(r.areas)}${r.codigo_peoplesoft ? `<span class="mono">${esc(r.codigo_peoplesoft)}</span>` : ''}</div></td>
     <td>${esc(r.lugar || '—')}</td><td class="hide-m">${esc(r.frecuencia || '')}</td><td class="c hide-m">${esc(r.prioridad || '')}</td>
     <td class="c">${fmtD(r.ult)}</td><td class="c">${fmtD(r.prox)}</td><td class="num">${diasTxt(r.dias)}</td><td>${chip(r.estado)}</td>
     <td class="hide-m">${r.calibracion ? `${chip(r.estadoCal)}<div class="muted" style="font-size:11.5px">${fmtD(r.proxCal)}</div>` : '<span class="muted">No aplica</span>'}</td>
@@ -258,7 +271,7 @@ function drawPlan() {
 // =====================================================================
 // INVENTARIO (por activo, sectorizado por lugar)
 // =====================================================================
-const invSt = { tab: '', q: '', key: 'nombre', dir: 1 };
+const invSt = { tab: '', q: '', key: 'nombre', dir: 1, area: '' };
 routes.inventario = () => {
   const L = lugaresOrden().filter(l => DB.t.equipos.some(e => e.lugar === l.codigo) || DB.t.activos.some(a => a.lugar === l.codigo));
   const total = DB.t.equipos.length;
@@ -267,22 +280,23 @@ routes.inventario = () => {
   <div class="toolbar" style="margin:0"><button class="btn" id="btnXls">Exportar Excel (general y por lugar)</button><a class="btn" href="#/imprimir/informe-inventario/${encodeURIComponent(invSt.tab)}">Imprimir</a></div></div>
   <div class="tabs" id="invTabs"><button data-t="" class="${invSt.tab === '' ? 'on' : ''}">General<span class="cnt">${total}</span></button>
   ${L.map(l => `<button data-t="${esc(l.codigo)}" class="${invSt.tab === l.codigo ? 'on' : ''}">${esc(l.codigo)}<span class="cnt">${DB.t.equipos.filter(e => e.lugar === l.codigo).length}</span></button>`).join('')}</div>
-  <div class="toolbar"><input type="search" id="iq" placeholder="Filtrar activos" value="${esc(invSt.q)}"></div>
+  <div class="toolbar"><input type="search" id="iq" placeholder="Filtrar activos" value="${esc(invSt.q)}"><select id="iarea">${areaOpts(invSt.area, 'Todas las áreas', [['none', 'Sin área asignada']])}</select></div>
   <div id="invTbl"></div>`;
   $$('#invTabs button').forEach(b => b.onclick = () => { invSt.tab = b.dataset.t; routes.inventario(); });
   $('#iq').oninput = e => { invSt.q = e.target.value; drawInv(); };
+  $('#iarea').oninput = e => { invSt.area = e.target.value; drawInv(); };
   $('#btnXls').onclick = () => guard(exportInventario);
   drawInv();
 };
-function invRows(lugar) {
-  const q = norm(invSt.q);
+function invRows(lugar, area) {
+  const q = norm(invSt.q); area = area === undefined ? invSt.area : area;
   return DB.t.activos.map(a => {
-    const eqs = (IX.eqBy[a.id] || []).filter(e => !lugar || e.lugar === lugar);
+    const eqs = (IX.eqBy[a.id] || []).filter(e => (!lugar || e.lugar === lugar) && (!area || tieneArea(e, area)));
     const st = s => eqs.filter(e => e.estado === s).length;
     return { id: a.id, nombre: a.nombre, especificacion: a.especificacion, lugar: a.lugar, codigo: a.codigo_peoplesoft, cant: eqs.length,
       estandar: a.cantidad_estandar, necesaria: a.cantidad_necesaria, bueno: st('Bueno'), rep: st('Reparable'), malo: st('Malo'), baja: st('Dado de baja'),
       valor: a.valor_unitario_uf, _a: a };
-  }).filter(r => (lugar ? r.cant > 0 : true) && (!q || norm(`${r.nombre} ${r.id} ${r.codigo}`).includes(q)));
+  }).filter(r => ((lugar || area) ? r.cant > 0 : true) && (!q || norm(`${r.nombre} ${r.id} ${r.codigo}`).includes(q)));
 }
 function drawInv() {
   const rows = sortRows(invRows(invSt.tab), invSt.key, invSt.dir);
@@ -303,7 +317,7 @@ function drawInv() {
 // =====================================================================
 // EQUIPOS (unidades)
 // =====================================================================
-const eqSt = { q: '', lugar: '', estado: '', datos: '', key: 'id', dir: 1, limit: 200 };
+const eqSt = { q: '', lugar: '', estado: '', datos: '', key: 'id', dir: 1, limit: 200, area: '' };
 routes.equipos = () => {
   view().innerHTML = `
   <div class="head"><div><h1 class="title">Equipos</h1><p class="sub">Cada equipo físico con su ficha. Busca por serie, marca, modelo o código.</p></div><button class="btn" id="impF">Importar fotos…</button></div>
@@ -311,11 +325,12 @@ routes.equipos = () => {
     <input type="search" id="eq" placeholder="Serie, marca, modelo, código o activo" value="${esc(eqSt.q)}">
     <select id="el">${lugarOpts(eqSt.lugar).replace('— Sin lugar —', 'Todos los lugares')}</select>
     <select id="ee">${opts(['Bueno', 'Reparable', 'Malo', 'Dado de baja'], eqSt.estado, 'Todos los estados')}</select>
+    <select id="earea">${areaOpts(eqSt.area, 'Todas las áreas', [['none', 'Sin área asignada']])}</select>
     <select id="ed">${opts([['falta', 'Faltan datos (marca/modelo/serie)'], ['ok', 'Con datos completos'], ['cal', 'Con calibración (etiquetados)']], eqSt.datos, 'Todos')}</select>
   </div><div id="eqTbl"></div>`;
   $('#impF').onclick = () => importarFotos();
   const bind = (id, k) => $(id).oninput = e => { eqSt[k] = e.target.value; eqSt.limit = 200; drawEq(); };
-  bind('#eq', 'q'); bind('#el', 'lugar'); bind('#ee', 'estado'); bind('#ed', 'datos');
+  bind('#eq', 'q'); bind('#el', 'lugar'); bind('#ee', 'estado'); bind('#ed', 'datos'); bind('#earea', 'area');
   drawEq();
 };
 function drawEq() {
@@ -324,6 +339,7 @@ function drawEq() {
     if (q && !norm(`${e.id} ${e.activo} ${e.marca} ${e.modelo} ${e.serie} ${e.codigo_inventario}`).includes(q)) return false;
     if (eqSt.lugar && e.lugar !== eqSt.lugar) return false;
     if (eqSt.estado && e.estado !== eqSt.estado) return false;
+    if (eqSt.area && !tieneArea(e, eqSt.area)) return false;
     const full = e.marca && e.modelo && e.serie;
     if (eqSt.datos === 'falta' && full) return false;
     if (eqSt.datos === 'ok' && !full) return false;
@@ -352,7 +368,7 @@ routes.activo = id => {
   const ms = [...(IX.mBy[id] || [])].sort((x, y) => y.fecha.localeCompare(x.fecha));
   view().innerHTML = `
   <div class="crumb"><a href="#/plan">Plan de mantención</a> / ${esc(a.id)}</div>
-  <div class="head"><div><h1 class="title">${esc(a.nombre)}</h1><p class="sub">${esc(lugarNombre(a.lugar))} · ${carreras(a).map(x => `<span class="tag">${x}</span>`).join('') || 'sin carrera asignada'} ${a.calibracion ? '<span class="tag cal">Calibración</span>' : ''}</p></div>
+  <div class="head"><div><h1 class="title">${esc(a.nombre)}</h1><p class="sub">${esc(lugarNombre(a.lugar))} · ${areaTags(a.areas) || 'sin área de entrega'} ${a.calibracion ? '<span class="tag cal">Calibración</span>' : ''}</p></div>
   <div class="toolbar" style="margin:0"><button class="btn" id="btnEdit">Editar activo</button><a class="btn" href="#/imprimir/activo/${esc(id)}">Imprimir fichas (${eqs.length})</a><button class="btn" id="btnTras">Trasladar equipos</button><button class="btn primary" id="btnReg">Registrar mantención</button></div></div>
   <div class="grid g2">
     <div class="card"><h2>Estado</h2>
@@ -439,6 +455,7 @@ routes.equipo = id => {
       <dt>Código proyecto</dt><dd class="mono">${esc(e.codigo_proyecto || '—')}</dd>
       <dt>${esc(DB.cfg('etiqueta_fecha') || 'Fecha de llegada')}</dt><dd>${fmtD(e.fecha_llegada)}</dd>
       <dt>Lugar</dt><dd>${esc(lugarNombre(e.lugar))}</dd>
+      <dt>Áreas de entrega</dt><dd>${(e.areas || []).length ? (e.areas || []).map(a => `<span class="tag area-${a}">${esc(AREAS[a] || a)}</span>`).join(' ') : '<span class="muted">Sin área asignada</span>'}</dd>
       <dt>Estado</dt><dd>${esc(e.estado || '—')}</dd>
       <dt>Calibración</dt><dd>${e.calibracion ? (() => { const c = calEquipo(e, a); return `<span class="tag cal">Equipo etiquetado</span> ${esc(a.frecuencia_calib || 'Anual')} · última ${fmtD(c.ultCal)} · próxima ${fmtD(c.proxCal)} ${chip(c.estadoCal)}`; })() : 'No aplica'}</dd>
       ${e.observaciones ? `<dt>Observaciones</dt><dd>${esc(e.observaciones)}</dd>` : ''}
@@ -713,6 +730,7 @@ function equipoForm(e, activoId) {
     <label>Lugar<select name="lugar">${lugarOpts(e.lugar)}</select></label>
     <label>Estado<select name="estado">${opts(['Bueno', 'Reparable', 'Malo', 'Dado de baja'], e.estado)}</select></label>
     <div class="full checks"><label><input type="checkbox" name="calibracion" ${e.calibracion ? 'checked' : ''}> Requiere calibración (equipo etiquetado con fecha de calibración)</label></div>
+    <div class="full"><label style="margin-bottom:4px">Áreas de entrega</label><div class="checks">${Object.entries(AREAS).map(([k, v]) => `<label><input type="checkbox" name="area" value="${k}" ${(e.areas || []).includes(k) ? 'checked' : ''}> ${esc(v)}</label>`).join('')}</div></div>
     ${nuevo ? '' : `<label class="full">Activo al que pertenece<select name="activo_id">${opts(DB.t.activos.map(x => [x.id, `${x.id} · ${x.nombre}`]), e.activo_id)}</select></label>`}
     <label class="full">Observaciones<textarea name="observaciones" style="min-height:50px">${esc(e.observaciones)}</textarea></label>
   </form>
@@ -721,11 +739,12 @@ function equipoForm(e, activoId) {
       const fd = new FormData($('#f', card)), r = {};
       ['marca', 'modelo', 'serie', 'codigo_inventario', 'codigo_proyecto', 'fecha_llegada', 'lugar', 'estado', 'observaciones'].forEach(k => r[k] = (fd.get(k) || '').trim() || null);
       r.calibracion = fd.get('calibracion') === 'on';
+      r.areas = fd.getAll('area');
       if (nuevo) {
         const ex = IX.eqBy[a.id] || [];
         const n = Math.max(0, ...ex.map(x => parseInt(String(x.id).split('-').pop()) || 0)) + 1;
         r.id = `${a.id}-${String(n).padStart(2, '0')}`; r.activo_id = a.id;
-        await DB.insert('equipos', r); closeModal(); reindex(); toast('Equipo agregado'); go('#/equipo/' + r.id);
+        await DB.insert('equipos', r); reindex(); await recalcAreasActivo(a.id); closeModal(); reindex(); toast('Equipo agregado'); go('#/equipo/' + r.id);
       } else {
         const nuevoActivo = fd.get('activo_id');
         if (nuevoActivo && nuevoActivo !== e.activo_id) {
@@ -735,7 +754,7 @@ function equipoForm(e, activoId) {
           // mover también su historial propio
           for (const m of (IX.mByEq[e.id] || [])) await DB.update('mantenciones', m.id, { activo_id: nuevoActivo });
         }
-        await DB.update('equipos', e.id, r); closeModal(); reindex(); toast('Equipo actualizado');
+        await DB.update('equipos', e.id, r); reindex(); await recalcAreasActivo(r.activo_id || e.activo_id); if (r.activo_id && r.activo_id !== e.activo_id) await recalcAreasActivo(e.activo_id); closeModal(); reindex(); toast('Equipo actualizado');
         if (r.id && r.id !== e.id) go('#/equipo/' + r.id); else render();
       }
     });
@@ -820,6 +839,93 @@ function mantForm({ activoId, equipoId, edit }) {
       await DB.remove('mantenciones', edit.id); closeModal(); reindex(); toast('Registro eliminado'); render();
     });
   });
+}
+
+// =====================================================================
+// ENTREGA POR ÁREA: fichas Word (.docx) en carpetas, igual que en SharePoint
+// =====================================================================
+async function vendor(src, glob) { if (!window[glob]) await loadScript(src); return window[glob]; }
+async function bufDe(path) {
+  const u = await DB.fileUrl(path); if (!u) return null;
+  const r = await fetch(u); if (!r.ok) return null;
+  const blob = await r.blob();
+  let w = 300, h = 100;
+  try { const bm = await createImageBitmap(blob); w = bm.width; h = bm.height; bm.close && bm.close(); } catch (e) { }
+  return { data: new Uint8Array(await blob.arrayBuffer()), w, h };
+}
+function rutaFicha(e, area) {
+  const [base, sub] = AREA_CARPETA[area];
+  const o = (e.observaciones || '').match(/^Ficha original:\s*([^/]+)\/([^/]+)\/(.+)$/);
+  const limpia = t => String(t).replace(/[\\/:*?"<>|]+/g, '-').trim();
+  let sala, act, file;
+  if (o) { sala = o[1].replace(/^(\d+\.-\s*)LUM$/i, '$1TUM'); act = o[2]; file = o[3].replace(/\.docx?$/i, ''); }
+  else { const l = lugaresOrden().findIndex(x => x.codigo === e.lugar); sala = `${l >= 0 ? l : 99}.- ${e.lugar || 'SIN LUGAR'}`; act = (IX.activo[e.activo_id] || {}).nombre || e.activo_id; file = e.codigo_inventario || e.id; }
+  return `${base}/${sub}/${limpia(sala)}/${limpia(act)}/9.- Mantenimiento/${limpia(file)}.docx`;
+}
+function fichaDocx(D, e, firma, logo) {
+  const { Document, Paragraph, Table, TableRow, TableCell, TextRun, WidthType, AlignmentType, ImageRun, BorderStyle, ShadingType, VerticalAlign, TableLayoutType } = D;
+  const a = IX.activo[e.activo_id] || {};
+  const F = { font: 'Calibri', size: 18 };
+  const B = { style: BorderStyle.SINGLE, size: 4, color: '000000' }, NB = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
+  const borders = { top: B, bottom: B, left: B, right: B }, noBorders = { top: NB, bottom: NB, left: NB, right: NB };
+  const paras = (t, o = {}) => String(t ?? '').split('\n').map(line => new Paragraph({ alignment: o.align, children: [new TextRun({ ...F, text: line, bold: !!o.bold, size: o.size || F.size })] }));
+  const cell = (t, o = {}) => new TableCell({ children: paras(t, o), columnSpan: o.span, rowSpan: o.rows, width: o.dxa ? { size: o.dxa, type: WidthType.DXA } : undefined,
+    shading: o.shade ? { type: ShadingType.CLEAR, color: 'auto', fill: 'D9D9D9' } : undefined, borders: o.nob ? noBorders : borders, verticalAlign: VerticalAlign.CENTER,
+    margins: { top: 50, bottom: 50, left: 90, right: 90 } });
+  const tbl = (rows, cols) => new Table({ width: { size: 10300, type: WidthType.DXA }, columnWidths: cols, layout: TableLayoutType.FIXED, rows });
+  const C2 = [3100, 7200], C4 = [1850, 3300, 1850, 3300], C6 = [1250, 1250, 4200, 1300, 1250, 1050];
+  const gap = () => new Paragraph({ children: [new TextRun({ ...F, text: '' })] });
+  const fecha = iso => iso ? fmtD(iso).replace(/-/g, '/') : '';
+  const ms = mantDeEquipo(e).sort((x, y) => x.fecha.localeCompare(y.fecha));
+  const na = v => (v == null || v === '') ? 'NO APLICA' : String(v);
+  const hist = [
+    new TableRow({ children: [cell('FECHA DE REALIZACIÓN\n(DIA/MES/AÑO)', { bold: true, shade: true, span: 2, align: AlignmentType.CENTER }), cell('DESCRIPCION DE LA ACTIVIDAD', { bold: true, shade: true, rows: 2, align: AlignmentType.CENTER }), cell('NOMBRE EMPRESA', { bold: true, shade: true, rows: 2, align: AlignmentType.CENTER }), cell('ORDEN DE COMPRA', { bold: true, shade: true, rows: 2, align: AlignmentType.CENTER }), cell('COSTO', { bold: true, shade: true, rows: 2, align: AlignmentType.CENTER })] }),
+    new TableRow({ children: [cell('MANTENIMIENTO PREVENTIVO', { bold: true, shade: true, align: AlignmentType.CENTER, size: 14 }), cell('MANTENIMIENTO CORRECTIVO', { bold: true, shade: true, align: AlignmentType.CENTER, size: 14 })] }),
+    ...ms.map(m => new TableRow({ children: [cell(m.tipo !== 'Correctiva' ? fecha(m.fecha) : ''), cell(m.tipo === 'Correctiva' ? fecha(m.fecha) : ''), cell(m.descripcion || ''), cell((m.empresa || '').toUpperCase()), cell(na(m.orden_compra)), cell(m.costo != null ? money(m.costo) : 'NO APLICA')] })),
+    ...Array.from({ length: Math.max(0, 6 - ms.length) }, () => new TableRow({ children: Array.from({ length: 6 }, () => cell(' ')) }))
+  ];
+  const head = logo ? new Paragraph({ alignment: AlignmentType.RIGHT, children: [new ImageRun({ data: logo.data, transformation: { width: Math.round(60 * logo.w / logo.h), height: 60 } })] })
+                    : new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ ...F, text: DB.cfg('institucion') || 'INACAP', bold: true, size: 26 })] });
+  const firmaP = firma ? [new Paragraph({ children: [new ImageRun({ data: firma.data, transformation: { width: Math.round(80 * firma.w / firma.h), height: 80 } })] })] : [gap(), gap()];
+  return new Document({ sections: [{ properties: { page: { margin: { top: 800, bottom: 800, left: 800, right: 800 } } }, children: [
+    head, gap(),
+    tbl([new TableRow({ children: [cell('FICHA DE REGISTRO DE MANTENIMIENTO DE EQUIPO', { bold: true, shade: true, span: 2, align: AlignmentType.CENTER })] }),
+      ...[['NOMBRE DEL EQUIPO', (a.nombre || '').toUpperCase()], ['TIPO DE EQUIPO', 'ACTIVO'], ['AREA', DB.cfg('area') || ''], [(DB.cfg('etiqueta_fecha') || 'FECHA SOLICITUD MANTENIMIENTO').toUpperCase(), fecha(e.fecha_llegada)]]
+        .map(([k, v]) => new TableRow({ children: [cell(k, { bold: true }), cell(v)] }))], C2),
+    gap(),
+    tbl([new TableRow({ children: [cell('MARCA', { bold: true }), cell(e.marca || ''), cell('MODELO', { bold: true }), cell(e.modelo || '')] }),
+      new TableRow({ children: [cell('UBICACIÓN', { bold: true }), cell(e.lugar || ''), cell('SERIE', { bold: true }), cell(e.serie || '')] })], C4),
+    gap(),
+    tbl([new TableRow({ children: [cell('CODIGO INVENTARIO', { bold: true }), cell(e.codigo_inventario || ''), cell('CODIGO PROYECTO', { bold: true }), cell(e.codigo_proyecto || '')] }),
+      new TableRow({ children: [cell('PERIODO CALIBRACIÓN', { bold: true }), cell(e.calibracion ? (a.frecuencia_calib || 'Anual').toUpperCase() : 'NO APLICA'), cell('', { nob: true }), cell('', { nob: true })] })], C4),
+    gap(),
+    tbl(hist, C6),
+    gap(), gap(),
+    ...firmaP,
+    new Paragraph({ children: [new TextRun({ ...F, text: '___________________________' })] }),
+    new Paragraph({ children: [new TextRun({ ...F, text: DB.cfg('responsable') || '', bold: true })] }),
+    new Paragraph({ children: [new TextRun({ ...F, text: 'Nombre – Firma Colaborador' })] })
+  ] }] });
+}
+async function zipFichasArea(area) {
+  const eqs = DB.t.equipos.filter(e => tieneArea(e, area)).sort((x, y) => rutaFicha(x, area).localeCompare(rutaFicha(y, area), 'es', { numeric: true }));
+  if (!eqs.length) return toast('Esa área no tiene equipos asignados', 'error');
+  const box = $('#zipProg');
+  box.innerHTML = `<div class="prog" style="margin-top:12px"><div class="prog-bar"><span id="zpb"></span></div><div id="zpt" class="muted" style="margin-top:6px">Preparando…</div></div>`;
+  const D = await vendor('js/vendor/docx.umd.js', 'docx'), JSZip = await vendor('js/vendor/jszip.min.js', 'JSZip');
+  const firma = await bufDe(DB.cfg('firma')).catch(() => null), logo = await bufDe(DB.cfg('logo')).catch(() => null);
+  const zip = new JSZip(), usados = new Set();
+  for (let i = 0; i < eqs.length; i++) {
+    const e = eqs[i]; let ruta = rutaFicha(e, area);
+    if (usados.has(ruta)) ruta = ruta.replace(/\.docx$/, ` (${e.id}).docx`);
+    usados.add(ruta);
+    zip.file(ruta, await D.Packer.toBlob(fichaDocx(D, e, firma, logo)));
+    if (i % 5 === 0 || i === eqs.length - 1) { $('#zpb').style.width = ((i + 1) / eqs.length * 100).toFixed(1) + '%'; $('#zpt').textContent = `Ficha ${i + 1} de ${eqs.length} · ${(IX.activo[e.activo_id] || {}).nombre || ''}`; await new Promise(r => setTimeout(r)); }
+  }
+  $('#zpt').textContent = 'Comprimiendo…';
+  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `Entrega_${AREA_CARPETA[area][0].replace(/\s+/g, '_')}_${todayISO()}.zip`; a.click();
+  $('#zpt').textContent = `Listo: ${eqs.length} fichas${firma ? '' : ' (sin firma: súbela en Configuración)'}.`;
 }
 
 // =====================================================================
@@ -1032,6 +1138,17 @@ async function exportTraslados() {
 // =====================================================================
 routes.fichas = () => {
   view().innerHTML = `<h1 class="title">Fichas e informes</h1><p class="sub">Para la documentación de fin de semestre. Se abren en formato de impresión: usa "Imprimir" y elige "Guardar como PDF".</p>
+  <div class="card" style="margin-bottom:16px;border-color:#9fb7e8"><h2>Entrega semestral por área</h2>
+    <p class="muted">Todo lo de un área en un paso: las fichas de sus equipos (con tu firma) y el plan e inventario filtrados por esa área. Un equipo que pertenece a varias áreas aparece en cada una.</p>
+    <div class="toolbar"><select id="selArea">${areaOpts('', 'Elegir área…')}</select><span id="areaInfo" class="muted"></span></div>
+    <div class="toolbar">
+      <button class="btn dark" id="aZip">Descargar fichas Word en carpetas (ZIP)</button>
+      <button class="btn" id="aPrint">Ver / imprimir fichas (PDF)</button>
+      <button class="btn" id="aPlan">Plan del área (Excel)</button>
+      <button class="btn" id="aInv">Inventario del área (Excel)</button>
+    </div>
+    <div id="zipProg"></div>
+  </div>
   <div class="grid g2">
     <div class="card"><h2>Fichas de registro por equipo</h2><p class="muted">Formato "Ficha de registro de mantenimiento de equipo", una por equipo, con tu firma.</p>
       <div class="form" style="grid-template-columns:1fr"><label>Activo<select id="fa">${opts(DB.t.activos.map(a => [a.id, `${a.id} · ${a.nombre} (${(IX.eqBy[a.id] || []).length})`]), '', 'Elegir activo…')}</select></label>
@@ -1050,7 +1167,13 @@ routes.fichas = () => {
   $('#goA').onclick = () => $('#fa').value ? go('#/imprimir/activo/' + $('#fa').value) : toast('Elige un activo', 'error');
   $('#goL').onclick = () => $('#fl').value ? go('#/imprimir/lugar/' + encodeURIComponent($('#fl').value)) : toast('Elige un lugar', 'error');
   $('#goT').onclick = () => go('#/imprimir/todos');
-  $('#xPlan').onclick = () => guard(exportPlan); $('#xInv').onclick = () => guard(exportInventario); $('#xHist').onclick = () => guard(exportHist);
+  $('#xPlan').onclick = () => guard(() => exportPlan()); $('#xInv').onclick = () => guard(() => exportInventario()); $('#xHist').onclick = () => guard(exportHist);
+  const selA = $('#selArea'), need = () => { if (!selA.value) { toast('Elige un área', 'error'); return false; } return true; };
+  selA.onchange = () => { const n = DB.t.equipos.filter(e => tieneArea(e, selA.value)).length; $('#areaInfo').textContent = selA.value ? `${n} equipos · ${DB.t.activos.filter(a => tieneArea(a, selA.value)).length} activos` : ''; };
+  $('#aPrint').onclick = () => need() && go('#/imprimir/area/' + selA.value);
+  $('#aPlan').onclick = () => need() && guard(() => exportPlan(selA.value));
+  $('#aInv').onclick = () => need() && guard(() => exportInventario(selA.value));
+  $('#aZip').onclick = () => need() && guard(() => zipFichasArea(selA.value));
 };
 
 routes.imprimir = async (kind, arg) => {
@@ -1062,6 +1185,7 @@ routes.imprimir = async (kind, arg) => {
   if (kind === 'activo') eqs = IX.eqBy[arg] || [];
   if (kind === 'lugar') eqs = DB.t.equipos.filter(e => e.lugar === arg);
   if (kind === 'todos') eqs = [...DB.t.equipos];
+  if (kind === 'area') eqs = DB.t.equipos.filter(e => tieneArea(e, arg));
   eqs.sort((x, y) => x.id.localeCompare(y.id, 'es', { numeric: true }));
   const back = kind === 'equipo' ? `#/equipo/${arg}` : kind === 'activo' ? `#/activo/${arg}` : '#/fichas';
   const firma = await DB.fileUrl(DB.cfg('firma')), logo = await DB.fileUrl(DB.cfg('logo'));
@@ -1116,23 +1240,24 @@ function informeInv(lugar) {
 async function xlsx() { await loadScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'); return window.XLSX; }
 const dCell = iso => iso ? new Date(iso + 'T12:00:00') : null;
 function sheet(X, rows, widths) { const ws = X.utils.json_to_sheet(rows, { cellDates: true }); ws['!cols'] = (widths || []).map(w => ({ wch: w })); return ws; }
-async function exportPlan() {
+async function exportPlan(area) {
   const X = await xlsx();
-  const rows = sortRows(DB.t.activos.map(a => ({ a, ...IX.calc[a.id] })), 'nombre', 1).map(r => ({
+  const rows = sortRows(DB.t.activos.filter(a => !area || tieneArea(a, area)).map(a => ({ a, ...IX.calc[a.id] })), 'nombre', 1).map(r => ({
     'CODIGO INVENTARIO PEOPLESOFT': r.a.codigo_peoplesoft, 'EQUIPO': r.a.nombre, 'ESPECIFICACION TECNICA DETALLADA': r.a.especificacion,
     'ACTIVIDAD': r.a.sin_recepcion ? 'Sin Recepción' : (r.ultM ? r.ultM.descripcion : ''), 'FRECUENCIA': r.a.frecuencia, 'PRIORIDAD': r.a.prioridad,
     'FECHA ULTIMA MANTENCIÓN REALIZADA': dCell(r.ult), 'MANTENCIÓN REALIZADA POR': r.ultM ? r.ultM.realizada_por : '', 'Vence': dCell(r.prox), 'Dias Restantes': r.dias,
     'Estado': EST[r.estado][0], 'Calibración': r.a.calibracion ? 'Aplica Calibración' : 'No Aplica Calibración', 'Próxima calibración': dCell(r.proxCal),
-    'Instructivo': r.a.instructivo, 'Lugar': r.a.lugar, 'Exist.': r.nEq, 'Estandar': r.a.cantidad_estandar, 'Equipos al día': r.eqAlDia,
+    'Instructivo': r.a.instructivo, 'Áreas de entrega': (r.a.areas || []).join(', '), 'Lugar': r.a.lugar, 'Exist.': r.nEq, 'Estandar': r.a.cantidad_estandar, 'Equipos al día': r.eqAlDia,
     'Automatizacion y Robotica': r.a.carrera_ar ? 'Aplica' : '', 'Energia': r.a.carrera_en ? 'Aplica' : '', 'Mecatronica': r.a.carrera_me ? 'Aplica' : ''
   }));
   const wb = X.utils.book_new();
   X.utils.book_append_sheet(wb, sheet(X, rows, [22, 34, 40, 30, 11, 9, 14, 18, 12, 9, 12, 20, 14, 24, 14, 7, 8, 8, 10, 8, 10]), 'PLAN');
-  X.writeFile(wb, `Plan_de_Mantencion_${todayISO()}.xlsx`, { cellDates: true });
+  X.writeFile(wb, `Plan_de_Mantencion_${area ? area + '_' : ''}${todayISO()}.xlsx`, { cellDates: true });
 }
-async function exportInventario() {
+async function exportInventario(area) {
+  area = area || '';
   const X = await xlsx(), wb = X.utils.book_new();
-  const mk = lugar => invRows(lugar).sort((x, y) => x.nombre.localeCompare(y.nombre, 'es')).map(r => ({
+  const mk = lugar => invRows(lugar, area).sort((x, y) => x.nombre.localeCompare(y.nombre, 'es')).map(r => ({
     'Código Inventario PeopleSoft': r.codigo, 'Equipo': r.nombre, 'Automatización y Robótica': r._a.carrera_ar ? 'Aplica' : '', 'Energía': r._a.carrera_en ? 'Aplica' : '', 'Mecatrónica': r._a.carrera_me ? 'Aplica' : '',
     'Especificación Técnica Detallada': r.especificacion, 'Asignaturas': r._a.asignaturas, 'Lugar de Almacenamiento': lugar || r.lugar, 'Cantidad Total Existente': r.cant,
     'Cantidad Estándar': r.estandar, 'Cantidad Necesaria': r.necesaria, 'Bueno': r.bueno, 'Reparable': r.rep, 'Malo': r.malo, 'Valor Unitario UF (c/iva)': r.valor,
@@ -1140,10 +1265,10 @@ async function exportInventario() {
   const W = [22, 34, 10, 9, 10, 40, 30, 14, 10, 10, 10, 8, 9, 7, 12, 12, 30];
   X.utils.book_append_sheet(wb, sheet(X, mk(''), W), 'General');
   lugaresOrden().forEach(l => { const r = mk(l.codigo); if (r.length) X.utils.book_append_sheet(wb, sheet(X, r, W), l.codigo.slice(0, 31)); });
-  const eq = DB.t.equipos.map(e => ({ 'ID equipo': e.id, 'ID activo': e.activo_id, 'Activo': (IX.activo[e.activo_id] || {}).nombre, 'Marca': e.marca, 'Modelo': e.modelo, 'Serie': e.serie,
-    'Código inventario': e.codigo_inventario, 'Código proyecto': e.codigo_proyecto, 'Fecha llegada': dCell(e.fecha_llegada), 'Lugar': e.lugar, 'Estado': e.estado, 'Observaciones': e.observaciones }));
+  const eq = DB.t.equipos.filter(e => !area || tieneArea(e, area)).map(e => ({ 'ID equipo': e.id, 'ID activo': e.activo_id, 'Activo': (IX.activo[e.activo_id] || {}).nombre, 'Marca': e.marca, 'Modelo': e.modelo, 'Serie': e.serie,
+    'Código inventario': e.codigo_inventario, 'Código proyecto': e.codigo_proyecto, 'Fecha llegada': dCell(e.fecha_llegada), 'Lugar': e.lugar, 'Estado': e.estado, 'Áreas de entrega': (e.areas || []).join(', '), 'Observaciones': e.observaciones }));
   X.utils.book_append_sheet(wb, sheet(X, eq, [12, 9, 34, 14, 14, 16, 20, 18, 12, 12, 10, 30]), 'Equipos');
-  X.writeFile(wb, `Inventario_${todayISO()}.xlsx`, { cellDates: true });
+  X.writeFile(wb, `Inventario_${area ? area + '_' : ''}${todayISO()}.xlsx`, { cellDates: true });
 }
 async function exportHist() {
   const X = await xlsx(), wb = X.utils.book_new();

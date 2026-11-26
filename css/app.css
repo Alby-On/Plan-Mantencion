@@ -227,3 +227,6 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 details summary{cursor:pointer;margin:6px 0}
 .acta .firmas{margin-top:auto;padding-top:14mm;display:flex;justify-content:space-around;gap:10mm}
 .acta .firmas .firma{margin-top:0;padding-top:0}
+.tag.area-EN{background:#fdf1d3;color:#8a5a00}
+.tag.area-ME{background:#e8f3ec;color:#256b43}
+.tag.area-AER{background:#e7eefb;color:#1d4ed8}

@@ -31,6 +31,7 @@ create table if not exists activos (
   valor_unitario_uf numeric,
   sin_recepcion     boolean default false,
   observaciones     text,
+  areas             text[] default '{}',    -- áreas de entrega (unión de sus equipos)
   creado            timestamptz default now()
 );
 
@@ -47,6 +48,7 @@ create table if not exists equipos (
   lugar             text references lugares(codigo) on update cascade,
   estado            text default 'Bueno' check (estado in ('Bueno','Reparable','Malo','Dado de baja')),
   calibracion       boolean default false,  -- equipo etiquetado con fecha de calibración
+  areas             text[] default '{}',    -- áreas de entrega: EN, ME, AER
   observaciones     text,
   creado            timestamptz default now()
 );
