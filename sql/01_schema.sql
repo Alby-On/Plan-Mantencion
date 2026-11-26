@@ -46,6 +46,7 @@ create table if not exists equipos (
   fecha_llegada     date,
   lugar             text references lugares(codigo) on update cascade,
   estado            text default 'Bueno' check (estado in ('Bueno','Reparable','Malo','Dado de baja')),
+  calibracion       boolean default false,  -- equipo etiquetado con fecha de calibración
   observaciones     text,
   creado            timestamptz default now()
 );

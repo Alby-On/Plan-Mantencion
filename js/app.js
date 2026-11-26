@@ -52,7 +52,13 @@ function calcActivo(a) {
   const prox = ult ? addMonths(ult, MESES[a.frecuencia] || 12) : null;
   const dias = prox ? daysTo(prox) : null;
   const r = { ult, ultM, prox, dias, estado: estadoDe(dias, a.sin_recepcion) };
-  if (a.calibracion) {
+  const eqCal = (IX.eqBy[a.id] || []).filter(e => e.calibracion);
+  if (eqCal.length) {
+    // calibración controlada por equipo (equipos etiquetados)
+    r.calEq = eqCal.map(e => calEquipo(e, a, ms));
+    const peor = [...r.calEq].sort((x, y) => (x.diasCal ?? -99999) - (y.diasCal ?? -99999))[0];
+    Object.assign(r, { ultCal: peor.ultCal, proxCal: peor.proxCal, diasCal: peor.diasCal, estadoCal: a.sin_recepcion ? 'sin' : peor.estadoCal });
+  } else if (a.calibracion) {
     const cal = ms.filter(m => m.tipo === 'Calibración');
     r.ultCal = maxDate(cal);
     r.proxCal = r.ultCal ? addMonths(r.ultCal, MESES[a.frecuencia_calib] || 12) : null;
@@ -67,6 +73,13 @@ function calcActivo(a) {
     return u && daysTo(addMonths(u, MESES[a.frecuencia] || 12)) >= 0;
   }).length;
   return r;
+}
+function calEquipo(e, a, ms) {
+  ms = ms || IX.mBy[e.activo_id] || [];
+  const ultCal = maxDate(ms.filter(m => m.tipo === 'Calibración' && (m.equipo_id === e.id || !m.equipo_id)));
+  const proxCal = ultCal ? addMonths(ultCal, MESES[(a || IX.activo[e.activo_id] || {}).frecuencia_calib] || 12) : null;
+  const diasCal = proxCal ? daysTo(proxCal) : null;
+  return { e, ultCal, proxCal, diasCal, estadoCal: proxCal ? estadoDe(diasCal) : 'sinreg' };
 }
 const EST = {
   vencida: ['Vencida', 'st-vencida'], porvencer: ['Por vencer', 'st-porvencer'], aldia: ['Al día', 'st-aldia'],
@@ -139,12 +152,14 @@ routes.panel = () => {
   const A = DB.t.activos, cnt = { vencida: 0, porvencer: 0, aldia: 0, sin: 0, sinfecha: 0 };
   A.forEach(a => cnt[IX.calc[a.id].estado]++);
   const cal = A.filter(a => a.calibracion);
-  const calV = cal.filter(a => ['vencida', 'sinreg'].includes(IX.calc[a.id].estadoCal)).length;
+  const calV = DB.t.equipos.filter(e => e.calibracion && ['vencida', 'sinreg'].includes(calEquipo(e).estadoCal)).length;
+  const calN = DB.t.equipos.filter(e => e.calibracion).length;
   const tot = A.length || 1;
   const prox = A.map(a => ({ a, c: IX.calc[a.id] })).filter(x => x.c.dias != null && !x.a.sin_recepcion).sort((x, y) => x.c.dias - y.c.dias);
   const venc = prox.filter(x => x.c.dias < 0).slice(0, 8);
   const pv = prox.filter(x => x.c.dias >= 0 && x.c.dias <= (C.DIAS_POR_VENCER || 30)).slice(0, 8);
-  const calRows = cal.map(a => ({ a, c: IX.calc[a.id] })).sort((x, y) => (x.c.diasCal ?? -9999) - (y.c.diasCal ?? -9999)).slice(0, 8);
+  const calEqAll = DB.t.equipos.filter(e => e.calibracion).map(e => calEquipo(e)).sort((x, y) => (x.diasCal ?? -99999) - (y.diasCal ?? -99999));
+  const calRows = calEqAll.slice(0, 8);
   const row = x => `<tr class="click" data-go="#/activo/${esc(x.a.id)}"><td class="nm">${esc(x.a.nombre)}<div class="muted mono">${esc(x.a.id)} · ${esc(x.a.lugar || '')}</div></td><td class="c">${fmtD(x.c.prox)}</td><td class="num">${diasTxt(x.c.dias)}</td></tr>`;
   const lugs = lugaresOrden().map(l => {
     const as = A.filter(a => a.lugar === l.codigo); if (!as.length) return '';
@@ -163,7 +178,7 @@ routes.panel = () => {
     <a class="kpi bad" href="#/plan?estado=vencida"><div class="n">${cnt.vencida}</div><div class="l">Mantenciones vencidas</div></a>
     <a class="kpi warn" href="#/plan?estado=porvencer"><div class="n">${cnt.porvencer}</div><div class="l">Por vencer (${C.DIAS_POR_VENCER || 30} días)</div></a>
     <a class="kpi ok" href="#/plan?estado=aldia"><div class="n">${cnt.aldia}</div><div class="l">Al día</div></a>
-    <a class="kpi bad" href="#/plan?cal=1"><div class="n">${calV}<span class="muted" style="font-size:15px"> / ${cal.length}</span></div><div class="l">Calibraciones vencidas o sin registro</div></a>
+    <a class="kpi bad" href="#/calibraciones"><div class="n">${calV}<span class="muted" style="font-size:15px"> / ${calN}</span></div><div class="l">Equipos con calibración vencida o sin registro</div></a>
   </div>
   <div class="card" style="margin-bottom:16px">
     <h2>Cumplimiento del plan</h2>
@@ -173,7 +188,7 @@ routes.panel = () => {
   <div class="grid g3">
     <div class="card"><h2>Vencidas (más atrasadas)</h2>${venc.length ? `<table class="tbl"><thead><tr><th>Activo</th><th class="c">Venció</th><th class="num">Días</th></tr></thead><tbody>${venc.map(row).join('')}</tbody></table>` : '<div class="empty">Nada vencido 🎉</div>'}</div>
     <div class="card"><h2>Próximas ${C.DIAS_POR_VENCER || 30} días</h2>${pv.length ? `<table class="tbl"><thead><tr><th>Activo</th><th class="c">Vence</th><th class="num">Días</th></tr></thead><tbody>${pv.map(row).join('')}</tbody></table>` : '<div class="empty">Sin mantenciones próximas</div>'}</div>
-    <div class="card"><h2>Calibraciones</h2>${calRows.length ? `<table class="tbl"><thead><tr><th>Activo</th><th class="c">Próxima</th><th>Estado</th></tr></thead><tbody>${calRows.map(x => `<tr class="click" data-go="#/activo/${esc(x.a.id)}"><td class="nm">${esc(x.a.nombre)}</td><td class="c">${fmtD(x.c.proxCal)}</td><td>${chip(x.c.estadoCal)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Ningún activo lleva calibración</div>'}</div>
+    <div class="card"><h2>Calibraciones <a class="muted" style="font-size:12.5px;font-weight:400" href="#/calibraciones">ver las ${calEqAll.length} →</a></h2>${calRows.length ? `<table class="tbl"><thead><tr><th>Equipo</th><th class="c">Próxima</th><th>Estado</th></tr></thead><tbody>${calRows.map(x => `<tr class="click" data-go="#/equipo/${esc(x.e.id)}"><td class="nm">${esc((IX.activo[x.e.activo_id] || {}).nombre || '')}<div class="muted mono">${esc(x.e.codigo_inventario || x.e.id)}</div></td><td class="c">${fmtD(x.proxCal)}</td><td>${chip(x.estadoCal)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Ningún equipo etiquetado con calibración</div>'}</div>
   </div>
   <div class="card" style="margin-top:16px"><h2>Por lugar</h2>${lugs}</div>`;
   bindGo(view());
@@ -296,7 +311,7 @@ routes.equipos = () => {
     <input type="search" id="eq" placeholder="Serie, marca, modelo, código o activo" value="${esc(eqSt.q)}">
     <select id="el">${lugarOpts(eqSt.lugar).replace('— Sin lugar —', 'Todos los lugares')}</select>
     <select id="ee">${opts(['Bueno', 'Reparable', 'Malo', 'Dado de baja'], eqSt.estado, 'Todos los estados')}</select>
-    <select id="ed">${opts([['falta', 'Faltan datos (marca/modelo/serie)'], ['ok', 'Con datos completos']], eqSt.datos, 'Todos')}</select>
+    <select id="ed">${opts([['falta', 'Faltan datos (marca/modelo/serie)'], ['ok', 'Con datos completos'], ['cal', 'Con calibración (etiquetados)']], eqSt.datos, 'Todos')}</select>
   </div><div id="eqTbl"></div>`;
   $('#impF').onclick = () => importarFotos();
   const bind = (id, k) => $(id).oninput = e => { eqSt[k] = e.target.value; eqSt.limit = 200; drawEq(); };
@@ -312,6 +327,7 @@ function drawEq() {
     const full = e.marca && e.modelo && e.serie;
     if (eqSt.datos === 'falta' && full) return false;
     if (eqSt.datos === 'ok' && !full) return false;
+    if (eqSt.datos === 'cal' && !e.calibracion) return false;
     return true;
   });
   rows = sortRows(rows, eqSt.key, eqSt.dir);
@@ -319,7 +335,7 @@ function drawEq() {
   el.innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr>
    ${thSort('ID', 'id', eqSt)}${thSort('Activo', 'activo', eqSt)}${thSort('Marca', 'marca', eqSt)}${thSort('Modelo', 'modelo', eqSt)}${thSort('Serie', 'serie', eqSt)}
    ${thSort('Código', 'codigo_inventario', eqSt, 'hide-m')}${thSort('Lugar', 'lugar', eqSt)}${thSort('Estado', 'estado', eqSt, 'hide-m')}</tr></thead><tbody>
-   ${shown.map(e => `<tr class="click" data-go="#/equipo/${esc(e.id)}"><td class="mono">${esc(e.id)}</td><td class="nm">${esc(e.activo)}</td>
+   ${shown.map(e => `<tr class="click" data-go="#/equipo/${esc(e.id)}"><td class="mono">${esc(e.id)}</td><td class="nm">${esc(e.activo)}${e.calibracion ? ' <span class="tag cal">Calibración</span>' : ''}</td>
    <td>${esc(e.marca || '—')}</td><td>${esc(e.modelo || '—')}</td><td class="mono">${esc(e.serie || '—')}</td><td class="mono hide-m">${esc(e.codigo_inventario || '')}</td><td>${esc(e.lugar || '—')}</td><td class="hide-m">${esc(e.estado || '')}</td></tr>`).join('')}
   </tbody></table>${rows.length ? '' : '<div class="empty">Sin resultados</div>'}</div>
   <div class="count">Mostrando ${shown.length} de ${rows.length} equipos ${rows.length > shown.length ? '<button class="btn sm" id="more">Mostrar más</button>' : ''}</div>`;
@@ -424,7 +440,7 @@ routes.equipo = id => {
       <dt>${esc(DB.cfg('etiqueta_fecha') || 'Fecha de llegada')}</dt><dd>${fmtD(e.fecha_llegada)}</dd>
       <dt>Lugar</dt><dd>${esc(lugarNombre(e.lugar))}</dd>
       <dt>Estado</dt><dd>${esc(e.estado || '—')}</dd>
-      <dt>Período calibración</dt><dd>${a.calibracion ? esc(a.frecuencia_calib || 'Anual') : 'No aplica'}</dd>
+      <dt>Calibración</dt><dd>${e.calibracion ? (() => { const c = calEquipo(e, a); return `<span class="tag cal">Equipo etiquetado</span> ${esc(a.frecuencia_calib || 'Anual')} · última ${fmtD(c.ultCal)} · próxima ${fmtD(c.proxCal)} ${chip(c.estadoCal)}`; })() : 'No aplica'}</dd>
       ${e.observaciones ? `<dt>Observaciones</dt><dd>${esc(e.observaciones)}</dd>` : ''}
     </dl></div>
     <div class="card"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">Fotos y documentos</h2><button class="btn sm" data-up="equipo">+ Subir</button></div><div id="files" class="files"></div></div>
@@ -696,6 +712,7 @@ function equipoForm(e, activoId) {
     <label>${esc(DB.cfg('etiqueta_fecha') || 'Fecha de llegada')}<input type="date" name="fecha_llegada" value="${esc(e.fecha_llegada || '')}"></label>
     <label>Lugar<select name="lugar">${lugarOpts(e.lugar)}</select></label>
     <label>Estado<select name="estado">${opts(['Bueno', 'Reparable', 'Malo', 'Dado de baja'], e.estado)}</select></label>
+    <div class="full checks"><label><input type="checkbox" name="calibracion" ${e.calibracion ? 'checked' : ''}> Requiere calibración (equipo etiquetado con fecha de calibración)</label></div>
     ${nuevo ? '' : `<label class="full">Activo al que pertenece<select name="activo_id">${opts(DB.t.activos.map(x => [x.id, `${x.id} · ${x.nombre}`]), e.activo_id)}</select></label>`}
     <label class="full">Observaciones<textarea name="observaciones" style="min-height:50px">${esc(e.observaciones)}</textarea></label>
   </form>
@@ -703,6 +720,7 @@ function equipoForm(e, activoId) {
     $('#ok', card).onclick = () => guard(async () => {
       const fd = new FormData($('#f', card)), r = {};
       ['marca', 'modelo', 'serie', 'codigo_inventario', 'codigo_proyecto', 'fecha_llegada', 'lugar', 'estado', 'observaciones'].forEach(k => r[k] = (fd.get(k) || '').trim() || null);
+      r.calibracion = fd.get('calibracion') === 'on';
       if (nuevo) {
         const ex = IX.eqBy[a.id] || [];
         const n = Math.max(0, ...ex.map(x => parseInt(String(x.id).split('-').pop()) || 0)) + 1;
@@ -803,6 +821,28 @@ function mantForm({ activoId, equipoId, edit }) {
     });
   });
 }
+
+// =====================================================================
+// CALIBRACIONES (equipos etiquetados)
+// =====================================================================
+routes.calibraciones = () => {
+  const rows = DB.t.equipos.filter(e => e.calibracion).map(e => calEquipo(e)).sort((x, y) => (x.diasCal ?? -99999) - (y.diasCal ?? -99999));
+  const hist = DB.t.equipos.filter(e => !e.calibracion && (IX.mByEq[e.id] || []).some(m => m.tipo === 'Calibración')).length;
+  view().innerHTML = `<div class="head"><div><h1 class="title">Calibraciones</h1><p class="sub">Equipos etiquetados con fecha de calibración según el instructivo (${rows.length}). ${hist} equipos más tienen calibraciones antiguas en su historial, que se conservan pero no se controlan.</p></div>
+  <button class="btn" id="xCal">Exportar Excel</button></div>
+  <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Código inventario</th><th>Equipo</th><th>Marca / modelo</th><th class="hide-m">Serie</th><th>Lugar</th><th class="c">Última calibración</th><th class="c">Próxima</th><th class="num">Días</th><th>Estado</th></tr></thead><tbody>
+  ${rows.map(x => { const e = x.e; return `<tr class="click" data-go="#/equipo/${esc(e.id)}"><td class="mono">${esc(e.codigo_inventario || '—')}</td><td class="nm">${esc((IX.activo[e.activo_id] || {}).nombre || '')}<div class="muted mono">${esc(e.id)}</div></td>
+   <td>${esc([e.marca, e.modelo].filter(Boolean).join(' '))}</td><td class="mono hide-m">${esc(e.serie || '')}</td><td>${esc(e.lugar || '—')}</td><td class="c">${fmtD(x.ultCal)}</td><td class="c">${fmtD(x.proxCal)}</td><td class="num">${diasTxt(x.diasCal)}</td><td>${chip(x.estadoCal)}</td></tr>`; }).join('')}
+  </tbody></table></div>
+  <p class="muted" style="margin-top:10px">Para agregar o quitar un equipo de esta lista: ficha del equipo → Editar → "Requiere calibración".</p>`;
+  bindGo(view());
+  $('#xCal').onclick = () => guard(async () => {
+    const X = await xlsx(), wb = X.utils.book_new();
+    X.utils.book_append_sheet(wb, sheet(X, rows.map(x => ({ 'Código inventario': x.e.codigo_inventario, 'ID': x.e.id, 'Equipo': (IX.activo[x.e.activo_id] || {}).nombre, 'Marca': x.e.marca, 'Modelo': x.e.modelo, 'Serie': x.e.serie, 'Lugar': x.e.lugar,
+      'Última calibración': dCell(x.ultCal), 'Próxima calibración': dCell(x.proxCal), 'Días': x.diasCal, 'Estado': EST[x.estadoCal][0] })), [20, 12, 34, 14, 18, 16, 10, 14, 14, 8, 12]), 'Calibraciones');
+    X.writeFile(wb, `Calibraciones_${todayISO()}.xlsx`, { cellDates: true });
+  });
+};
 
 // =====================================================================
 // TRASLADOS
@@ -1043,7 +1083,7 @@ function fichaHTML(e, firma, logo) {
     <table><tr><td class="k" style="width:18%">MARCA</td><td style="width:32%">${esc(e.marca || '')}</td><td class="k" style="width:18%">MODELO</td><td>${esc(e.modelo || '')}</td></tr>
       <tr><td class="k">UBICACIÓN</td><td>${esc((e.lugar || ''))}</td><td class="k">SERIE</td><td>${esc(e.serie || '')}</td></tr></table>
     <table><tr><td class="k" style="width:18%">CODIGO INVENTARIO</td><td style="width:32%">${esc(e.codigo_inventario || '')}</td><td class="k" style="width:18%">CODIGO PROYECTO</td><td>${esc(e.codigo_proyecto || '')}</td></tr>
-      <tr><td class="k">PERIODO CALIBRACIÓN</td><td>${a.calibracion ? esc((a.frecuencia_calib || 'Anual').toUpperCase()) : 'NO APLICA'}</td><td style="border:0"></td><td style="border:0"></td></tr></table>
+      <tr><td class="k">PERIODO CALIBRACIÓN</td><td>${e.calibracion ? esc((a.frecuencia_calib || 'Anual').toUpperCase()) : 'NO APLICA'}</td><td style="border:0"></td><td style="border:0"></td></tr></table>
     <table class="hist"><thead><tr><th colspan="6" style="height:5mm"></th></tr>
       <tr><th colspan="2">FECHA DE REALIZACIÓN<br>(DIA/MES/AÑO)</th><th rowspan="2">DESCRIPCION DE LA ACTIVIDAD</th><th rowspan="2">NOMBRE EMPRESA</th><th rowspan="2">ORDEN DE COMPRA</th><th rowspan="2">COSTO</th></tr>
       <tr><th style="width:13%">MANTENIMIENTO PREVENTIVO</th><th style="width:13%">MANTENIMIENTO CORRECTIVO</th></tr></thead><tbody>
