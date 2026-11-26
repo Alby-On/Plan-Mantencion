@@ -869,6 +869,15 @@ async function bufDe(path) {
   try { const bm = await createImageBitmap(blob); w = bm.width; h = bm.height; bm.close && bm.close(); } catch (e) { }
   return { data: new Uint8Array(await blob.arrayBuffer()), w, h };
 }
+const LOGO_DEF = 'img/logo-ficha.png';
+async function logoUrl() { return (await DB.fileUrl(DB.cfg('logo')).catch(() => null)) || LOGO_DEF; }
+async function bufLogo() {
+  const b = DB.cfg('logo') ? await bufDe(DB.cfg('logo')).catch(() => null) : null;
+  if (b) return b;
+  const blob = await fetch(LOGO_DEF).then(r => r.ok ? r.blob() : null).catch(() => null); if (!blob) return null;
+  let w = 382, h = 60; try { const bm = await createImageBitmap(blob); w = bm.width; h = bm.height; } catch (e) { }
+  return { data: new Uint8Array(await blob.arrayBuffer()), w, h };
+}
 function rutaFicha(e, area) {
   const base = area && AREA_CARPETA[area] ? AREA_CARPETA[area][0] : 'Sin area';
   const o = (e.observaciones || '').match(/^Ficha original:\s*([^/]+)\/([^/]+)\/(.+)$/);
@@ -879,7 +888,7 @@ function rutaFicha(e, area) {
   return `${limpia(base)}/${limpia(sala)}/${limpia(act)}/${limpia(file)}.docx`;
 }
 function fichaDocx(D, e, firma, logo) {
-  const { Document, Paragraph, Table, TableRow, TableCell, TextRun, WidthType, AlignmentType, ImageRun, BorderStyle, ShadingType, VerticalAlign, TableLayoutType } = D;
+  const { Document, Paragraph, Table, TableRow, TableCell, TextRun, WidthType, AlignmentType, ImageRun, BorderStyle, ShadingType, VerticalAlign, TableLayoutType, Header } = D;
   const a = IX.activo[e.activo_id] || {};
   const F = { font: 'Calibri', size: 18 };
   const B = { style: BorderStyle.SINGLE, size: 4, color: '000000' }, NB = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
@@ -903,8 +912,7 @@ function fichaDocx(D, e, firma, logo) {
   const head = logo ? new Paragraph({ alignment: AlignmentType.RIGHT, children: [new ImageRun({ data: logo.data, transformation: { width: Math.round(60 * logo.w / logo.h), height: 60 } })] })
                     : new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ ...F, text: DB.cfg('institucion') || 'INACAP', bold: true, size: 26 })] });
   const firmaP = firma ? [new Paragraph({ children: [new ImageRun({ data: firma.data, transformation: { width: Math.round(80 * firma.w / firma.h), height: 80 } })] })] : [gap(), gap()];
-  return new Document({ sections: [{ properties: { page: { margin: { top: 800, bottom: 800, left: 800, right: 800 } } }, children: [
-    head, gap(),
+  return new Document({ sections: [{ properties: { page: { margin: { top: 1300, bottom: 800, left: 800, right: 800, header: 450 } } }, headers: { default: new Header({ children: [head] }) }, children: [
     tbl([new TableRow({ children: [cell('FICHA DE REGISTRO DE MANTENIMIENTO DE EQUIPO', { bold: true, shade: true, span: 2, align: AlignmentType.CENTER })] }),
       ...[['NOMBRE DEL EQUIPO', (a.nombre || '').toUpperCase()], ['TIPO DE EQUIPO', 'ACTIVO'], ['AREA', DB.cfg('area') || ''], [(DB.cfg('etiqueta_fecha') || 'FECHA SOLICITUD MANTENIMIENTO').toUpperCase(), fecha(e.fecha_llegada)]]
         .map(([k, v]) => new TableRow({ children: [cell(k, { bold: true }), cell(v)] }))], C2),
@@ -939,7 +947,7 @@ async function zipFichasArea(area, equipos, boxSel = '#zipProg') {
   const box = $(boxSel);
   box.innerHTML = `<div class="prog" style="margin:12px 0"><div class="prog-bar"><span id="zpb"></span></div><div id="zpt" class="muted" style="margin-top:6px">Preparando…</div></div>`;
   const D = await vendor('js/vendor/docx.umd.js', 'docx'), JSZip = await vendor('js/vendor/jszip.min.js', 'JSZip');
-  const firma = await bufDe(DB.cfg('firma')).catch(() => null), logo = await bufDe(DB.cfg('logo')).catch(() => null);
+  const firma = await bufDe(DB.cfg('firma')).catch(() => null), logo = await bufLogo();
   const zip = new JSZip(), usados = new Set(), cache = {}, porArea = {};
   for (let i = 0; i < pares.length; i++) {
     const [e, ar] = pares[i]; let ruta = rutaFicha(e, ar);
@@ -1295,7 +1303,7 @@ async function actaBaja(lote) {
   const rows = (DB.t.bajas || []).filter(b => b.lote === lote).sort((a, b) => String(a.equipo_id).localeCompare(String(b.equipo_id), 'es', { numeric: true }));
   if (!rows.length) { view().innerHTML = '<div class="empty">Acta no encontrada</div>'; return; }
   const b = rows[0];
-  const firma = await DB.fileUrl(DB.cfg('firma')), logo = await DB.fileUrl(DB.cfg('logo'));
+  const firma = await DB.fileUrl(DB.cfg('firma')), logo = await logoUrl();
   const firmaResp = firma && b.responsable && norm(b.responsable) === norm(DB.cfg('responsable'));
   view().innerHTML = `<div class="print-tools no-print"><a class="btn" href="#/bajas">← Volver</a><button class="btn primary" onclick="window.print()">Imprimir / Guardar PDF</button><span class="muted">Acta ${esc(lote)} · ${rows.length} equipo(s)${rows.some(r => r.revertida) ? ' · contiene bajas revertidas' : ''}</span></div>
   <div class="ficha acta">
@@ -1372,7 +1380,7 @@ async function actaTraslado(lote) {
   const rows = (DB.t.traslados || []).filter(t => t.lote === lote).sort((a, b) => a.equipo_id.localeCompare(b.equipo_id, 'es', { numeric: true }));
   if (!rows.length) { view().innerHTML = '<div class="empty">Acta no encontrada</div>'; return; }
   const t = rows[0];
-  const firma = await DB.fileUrl(DB.cfg('firma')), logo = await DB.fileUrl(DB.cfg('logo'));
+  const firma = await DB.fileUrl(DB.cfg('firma')), logo = await logoUrl();
   const firmaEntrega = firma && t.entregado_por && norm(t.entregado_por) === norm(DB.cfg('responsable'));
   view().innerHTML = `<div class="print-tools no-print"><a class="btn" href="#/traslados">← Volver</a><button class="btn primary" onclick="window.print()">Imprimir / Guardar PDF</button><span class="muted">Acta ${esc(lote)} · ${rows.length} equipo(s)</span></div>
   <div class="ficha acta">
@@ -1468,7 +1476,7 @@ routes.imprimir = async (kind, arg) => {
   if (kind === 'area') eqs = eqVivos().filter(e => tieneArea(e, arg));
   eqs.sort((x, y) => x.id.localeCompare(y.id, 'es', { numeric: true }));
   const back = kind === 'equipo' ? `#/equipo/${arg}` : '#/fichas';
-  const firma = await DB.fileUrl(DB.cfg('firma')), logo = await DB.fileUrl(DB.cfg('logo'));
+  const firma = await DB.fileUrl(DB.cfg('firma')), logo = await logoUrl();
   view().innerHTML = `<div class="print-tools no-print"><a class="btn" href="${back}">← Volver</a><button class="btn primary" onclick="window.print()">Imprimir / Guardar PDF</button>
    <span class="muted">${eqs.length} ficha(s)${firma ? '' : ' · <b>Sin firma cargada</b>: súbela en Configuración'}</span></div>
    ${eqs.length ? eqs.map(e => fichaHTML(e, firma, logo)).join('') : '<div class="empty">No hay equipos para imprimir</div>'}`;
@@ -1611,7 +1619,7 @@ async function exportHist() {
 // CONFIGURACIÓN
 // =====================================================================
 routes.config = async () => {
-  const firma = await DB.fileUrl(DB.cfg('firma')), logo = await DB.fileUrl(DB.cfg('logo'));
+  const firma = await DB.fileUrl(DB.cfg('firma')), logo = await logoUrl();
   const f = k => esc(DB.cfg(k) || '');
   view().innerHTML = `<h1 class="title">Configuración</h1><p class="sub">Datos que aparecen en las fichas y listas del sistema.</p>
   <div class="grid g2">
@@ -1628,7 +1636,7 @@ routes.config = async () => {
         ${firma ? `<img src="${firma}" style="max-height:80px;border:1px dashed var(--line2);padding:6px;border-radius:8px;background:#fff">` : '<p class="muted"><i>Sin firma cargada</i></p>'}
         <div class="toolbar" style="margin-top:10px"><input type="file" id="fFirma" accept="image/*"><button class="btn" id="upFirma">Subir firma</button></div></div>
       <div class="card" style="margin-top:16px"><h2>Logo de la ficha</h2><p class="muted">Logo que va arriba a la derecha de la ficha.</p>
-        ${logo ? `<img src="${logo}" style="max-height:60px">` : '<p class="muted"><i>Sin logo: se muestra el texto "INACAP"</i></p>'}
+        <img src="${logo}" style="max-height:60px">${DB.cfg('logo') ? '' : '<p class="muted" style="font-size:12px"><i>Logo predeterminado (el de tus fichas originales). Sube otro solo si quieres cambiarlo.</i></p>'}
         <div class="toolbar" style="margin-top:10px"><input type="file" id="fLogo" accept="image/*"><button class="btn" id="upLogo">Subir logo</button></div></div>
       <div class="card" style="margin-top:16px"><h2>Lugares</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Código</th><th>Nombre completo</th><th class="num">Activos</th></tr></thead><tbody>
         ${lugaresOrden().map(l => `<tr><td class="nm">${esc(l.codigo)}</td><td><input data-lug="${esc(l.codigo)}" value="${esc(l.nombre || '')}" style="width:100%;padding:5px 8px;border:1px solid var(--line2);border-radius:6px"></td><td class="num">${DB.t.activos.filter(a => a.lugar === l.codigo).length}</td></tr>`).join('')}
