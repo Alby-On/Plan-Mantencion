@@ -219,7 +219,7 @@ routes.plan = () => {
   if (Object.keys(qp).length) { Object.assign(planSt, { q: '', lugar: '', estado: '', carrera: '', prio: '', cal: '', area: '' }, qp); history.replaceState(null, '', '#/plan'); }
   view().innerHTML = `
   <div class="head"><div><h1 class="title">Plan de mantención</h1><p class="sub">Un registro por activo. La próxima fecha se calcula con la última mantención y la frecuencia.</p></div>
-  <div class="toolbar" style="margin:0"><button class="btn" id="btnXls">Exportar Excel</button><a class="btn" href="#/imprimir/informe-plan">Imprimir</a><button class="btn primary" id="btnNewA">+ Nuevo activo</button></div></div>
+  <div class="toolbar" style="margin:0"><button class="btn" id="btnXls">Exportar Excel</button><a class="btn" href="#/imprimir/informe-plan">Imprimir</a></div></div>
   <div class="toolbar">
     <input type="search" id="fq" placeholder="Filtrar por nombre, ID o código" value="${esc(planSt.q)}">
     <select id="flugar">${lugarOpts(planSt.lugar).replace('— Sin lugar —', 'Todos los lugares')}</select>
@@ -232,7 +232,6 @@ routes.plan = () => {
   <div id="planTbl"></div>`;
   const bind = (id, k) => $(id).oninput = e => { planSt[k] = e.target.value; drawPlan(); };
   bind('#fq', 'q'); bind('#flugar', 'lugar'); bind('#festado', 'estado'); bind('#fcarrera', 'carrera'); bind('#fprio', 'prio'); bind('#fcal', 'cal'); bind('#farea', 'area');
-  $('#btnNewA').onclick = () => activoForm();
   $('#btnXls').onclick = () => guard(exportPlan);
   drawPlan();
 };
@@ -323,7 +322,7 @@ function drawInv() {
 const eqSt = { q: '', lugar: '', estado: '', datos: '', key: 'id', dir: 1, limit: 200, area: '' };
 routes.equipos = () => {
   view().innerHTML = `
-  <div class="head"><div><h1 class="title">Equipos</h1><p class="sub">Cada equipo físico con su ficha. Busca por serie, marca, modelo o código.</p></div><div class="toolbar" style="margin:0"><button class="btn" id="impF">Importar fotos…</button><button class="btn" id="zipEq">Exportar fichas (ZIP)</button><button class="btn primary" id="newEq">+ Nuevo equipo</button></div></div>
+  <div class="head"><div><h1 class="title">Equipos</h1><p class="sub">Cada equipo físico con su ficha. Busca por serie, marca, modelo o código.</p></div><div class="toolbar" style="margin:0"><button class="btn" id="impF">Importar fotos…</button><button class="btn" id="zipEq">Exportar fichas (ZIP)</button></div></div>
   <div class="toolbar">
     <input type="search" id="eq" placeholder="Serie, marca, modelo, código o activo" value="${esc(eqSt.q)}">
     <select id="el">${lugarOpts(eqSt.lugar).replace('— Sin lugar —', 'Todos los lugares')}</select>
@@ -333,7 +332,6 @@ routes.equipos = () => {
   </div><div id="zipEqProg"></div><div id="eqTbl"></div>`;
   $('#impF').onclick = () => importarFotos();
   $('#zipEq').onclick = () => guard(() => zipFichasArea(eqSt.area && eqSt.area !== 'none' ? eqSt.area : '', filtrarEq(), '#zipEqProg'));
-  $('#newEq').onclick = nuevoEquipo;
   const bind = (id, k) => $(id).oninput = e => { eqSt[k] = e.target.value; eqSt.limit = 200; drawEq(); };
   bind('#eq', 'q'); bind('#el', 'lugar'); bind('#ee', 'estado'); bind('#ed', 'datos'); bind('#earea', 'area');
   drawEq();
@@ -402,7 +400,7 @@ routes.activo = id => {
       ${a.observaciones ? `<dt>Observaciones</dt><dd>${esc(a.observaciones)}</dd>` : ''}
     </dl></div>
   </div>
-  <div class="card" style="margin-top:16px"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">Equipos (${eqs.length})</h2><button class="btn sm" id="btnNewE">+ Agregar equipo</button></div>
+  <div class="card" style="margin-top:16px"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">Equipos (${eqs.length})</h2></div>
     ${eqs.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>ID</th><th>Marca</th><th>Modelo</th><th>Serie</th><th class="hide-m">Código</th><th>Lugar</th><th>Estado</th><th class="c">Última mant.</th></tr></thead><tbody>
     ${eqs.map(e => { const u = ultEquipo(e); return `<tr class="click" data-go="#/equipo/${esc(e.id)}"><td class="mono">${esc(e.id)}</td><td>${esc(e.marca || '—')}</td><td>${esc(e.modelo || '—')}</td><td class="mono">${esc(e.serie || '—')}</td><td class="mono hide-m">${esc(e.codigo_inventario || '')}</td><td>${esc(e.lugar || '—')}</td><td>${esc(e.estado || '')}</td><td class="c">${fmtD(u)}</td></tr>`; }).join('')}
     </tbody></table></div>` : '<div class="empty">Este activo no tiene equipos registrados</div>'}
@@ -412,7 +410,6 @@ routes.activo = id => {
   $('#btnEdit').onclick = () => activoForm(a);
   $('#btnReg').onclick = () => mantForm({ activoId: id });
   $('#btnTras').onclick = () => trasladoForm({ activoId: id });
-  $('#btnNewE').onclick = () => equipoForm(null, id);
   bindGo(view()); bindMant(view());
   drawFiles({ activo_id: id, equipo_id: null });
 };
@@ -727,14 +724,6 @@ function activoForm(a) {
   });
 }
 
-function nuevoEquipo() {
-  openModal(`<h2>Nuevo equipo</h2><p class="muted">¿A qué activo del estándar pertenece? Si es un activo que no existe, créalo primero.</p>
-  <div class="form" style="grid-template-columns:1fr"><label>Activo<input id="buscA" list="actList" placeholder="Escribe el nombre o ID del activo"><datalist id="actList">${DB.t.activos.map(a => `<option value="${esc(a.id + ' · ' + a.nombre)}">`).join('')}</datalist></label></div>
-  <div class="form-actions"><button class="btn" id="nuevoA" style="margin-right:auto">Es un activo nuevo…</button><button class="btn" data-close>Cancelar</button><button class="btn primary" id="sig">Siguiente</button></div>`, card => {
-    $('#sig', card).onclick = () => { const id = ($('#buscA', card).value.match(/^A-\d+/) || [])[0]; if (!id || !IX.activo[id]) return toast('Elige un activo de la lista', 'error'); equipoForm(null, id); };
-    $('#nuevoA', card).onclick = () => activoForm();
-  });
-}
 function equipoForm(e, activoId) {
   const nuevo = !e; const a = IX.activo[nuevo ? activoId : e.activo_id];
   e = e || { activo_id: activoId, lugar: a.lugar, estado: 'Bueno', areas: [...(a.areas || [])] };
@@ -984,6 +973,116 @@ routes.calibraciones = () => {
     X.utils.book_append_sheet(wb, sheet(X, rows.map(x => ({ 'Código inventario': x.e.codigo_inventario, 'ID': x.e.id, 'Equipo': (IX.activo[x.e.activo_id] || {}).nombre, 'Marca': x.e.marca, 'Modelo': x.e.modelo, 'Serie': x.e.serie, 'Lugar': x.e.lugar,
       'Última calibración': dCell(x.ultCal), 'Próxima calibración': dCell(x.proxCal), 'Días': x.diasCal, 'Estado': EST[x.estadoCal][0] })), [20, 12, 34, 14, 18, 16, 10, 14, 14, 8, 12]), 'Calibraciones');
     X.writeFile(wb, `Calibraciones_${todayISO()}.xlsx`, { cellDates: true });
+  });
+};
+
+// =====================================================================
+// AGREGAR EQUIPO (único punto de ingreso: queda en plan, inventario, equipos y ficha)
+// =====================================================================
+routes.agregar = (pre) => {
+  const chkArea = (name, sel) => Object.entries(AREAS).map(([k, v]) => `<label><input type="checkbox" name="${name}" value="${k}" ${(sel || []).includes(k) ? 'checked' : ''}> ${esc(v)}</label>`).join('');
+  view().innerHTML = `
+  <div class="head"><div><h1 class="title">Agregar equipo</h1><p class="sub">Todo equipo nuevo se ingresa aquí. Queda al tiro en el plan de mantención, el inventario, la lista de equipos y con su ficha lista.</p></div></div>
+  <form id="fa" class="grid g2" autocomplete="off">
+    <div class="card"><h2>1. Activo del estándar</h2>
+      <div class="seg" id="modo" style="margin-bottom:14px"><button type="button" data-m="ex" class="on">Activo existente</button><button type="button" data-m="nu">Activo nuevo</button></div>
+      <div id="bEx" class="form" style="grid-template-columns:1fr">
+        <label>Activo<input id="buscA" list="actList" placeholder="Escribe el nombre, código o ID del activo"><datalist id="actList">${DB.t.activos.map(a => `<option value="${esc(a.id + ' · ' + a.nombre)}">`).join('')}</datalist></label>
+        <div id="infoA" class="muted"></div>
+      </div>
+      <div id="bNu" class="form" style="display:none">
+        <label class="full">Nombre del activo<input name="a_nombre"></label>
+        <label class="full">Especificación técnica<textarea name="a_especificacion" style="min-height:70px"></textarea></label>
+        <label>Código PeopleSoft<input name="a_codigo_peoplesoft" placeholder="Vacío = SC/PD"></label>
+        <label>Frecuencia de mantención<select name="a_frecuencia">${opts(['Anual', 'Semestral', 'Mensual'], 'Anual')}</select></label>
+        <label>Prioridad<select name="a_prioridad">${opts(['A', 'B', 'C'], 'C')}</select></label>
+        <label>Instructivo<input name="a_instructivo" value="No incluido en instructivo" list="instrList"><datalist id="instrList">${opts(['Area Energía', 'Area Automatización y Robótica', 'Area Mecánica (Mecatrónica)', 'No incluido en instructivo'])}</datalist></label>
+        <label>Cantidad estándar<input type="number" name="a_cantidad_estandar"></label>
+        <label>Cantidad necesaria<input type="number" name="a_cantidad_necesaria"></label>
+        <label>Valor unitario (UF c/IVA)<input type="number" step="0.01" name="a_valor_unitario_uf"></label>
+        <label>Frecuencia de calibración<select name="a_frecuencia_calib">${opts(['Anual', 'Semestral', 'Bienal'], 'Anual')}</select></label>
+        <label class="full">Asignaturas<textarea name="a_asignaturas" style="min-height:50px"></textarea></label>
+      </div>
+    </div>
+    <div class="card"><h2>2. Datos del equipo</h2>
+      <div class="form">
+        <label>Marca<input name="marca"></label>
+        <label>Modelo<input name="modelo"></label>
+        <label>Cantidad de equipos<input type="number" name="cant" value="1" min="1" max="50"></label>
+        <label id="lSerie">N° de serie<input name="serie"></label>
+        <label class="full" id="lSeries" style="display:none">N° de serie (uno por línea, en orden; puede quedar vacío)<textarea name="series" style="min-height:70px"></textarea></label>
+        <label>Código inventario (PeopleSoft u otro)<input name="codigo_inventario"></label>
+        <label>Código proyecto<input name="codigo_proyecto"></label>
+        <label>${esc(DB.cfg('etiqueta_fecha') || 'Fecha de llegada')}<input type="date" name="fecha_llegada" value="${todayISO()}"></label>
+        <label>Lugar<select name="lugar">${lugarOpts('')}</select></label>
+        <label>Estado<select name="estado">${opts(['Bueno', 'Reparable', 'Malo'], 'Bueno')}</select></label>
+        <div class="full" style="grid-column:1/-1"><label style="margin-bottom:4px">Áreas de entrega</label><div class="checks" id="areasBox">${chkArea('area')}</div></div>
+        <div class="full checks" style="grid-column:1/-1"><label><input type="checkbox" name="calibracion"> Requiere calibración (equipo etiquetado con fecha de calibración)</label></div>
+        <label class="full">Observaciones<textarea name="observaciones" style="min-height:50px"></textarea></label>
+        <div class="full checks" style="grid-column:1/-1"><label><input type="checkbox" name="_ini" checked> Registrar revisión de recepción con la fecha de llegada (entra al plan al día)</label></div>
+      </div>
+      <div class="form-actions"><button type="button" class="btn" id="limpiar">Limpiar</button><button type="button" class="btn primary" id="guardar">Agregar equipo</button></div>
+    </div>
+  </form>
+  <div id="res"></div>`;
+  let modo = 'ex', act = null;
+  const f = $('#fa'), val = n => (f.elements[n].value || '').trim() || null;
+  $$('#modo button').forEach(b => b.onclick = () => { modo = b.dataset.m; $$('#modo button').forEach(x => x.classList.toggle('on', x === b)); $('#bEx').style.display = modo === 'ex' ? '' : 'none'; $('#bNu').style.display = modo === 'nu' ? '' : 'none'; });
+  const elegir = () => {
+    const id = ($('#buscA').value.match(/^A-\d+/) || [])[0]; act = id && IX.activo[id] ? IX.activo[id] : null;
+    if (!act) { $('#infoA').textContent = ''; return; }
+    const eqs = IX.eqBy[act.id] || [];
+    $('#infoA').innerHTML = `${eqs.length} equipos actuales · ${esc(lugarNombre(act.lugar))} · ${esc(act.frecuencia || '')}<br>Código PeopleSoft: ${esc(act.codigo_peoplesoft || 'SC/PD')} ${areaTags(act.areas)}`;
+    f.elements.lugar.value = act.lugar || '';
+    $$('[name=area]', f).forEach(c => c.checked = (act.areas || []).includes(c.value));
+    if (!f.elements.codigo_inventario.value && act.codigo_peoplesoft && !sinCod(act.codigo_peoplesoft)) f.elements.codigo_inventario.value = act.codigo_peoplesoft;
+  };
+  $('#buscA').oninput = elegir;
+  if (pre && IX.activo[pre]) { $('#buscA').value = pre + ' · ' + IX.activo[pre].nombre; elegir(); }
+  f.elements.cant.oninput = () => { const many = (parseInt(f.elements.cant.value) || 1) > 1; $('#lSerie').style.display = many ? 'none' : ''; $('#lSeries').style.display = many ? '' : 'none'; };
+  $('#limpiar').onclick = () => routes.agregar();
+  $('#guardar').onclick = () => guard(async () => {
+    const areas = $$('[name=area]:checked', f).map(c => c.value);
+    const cant = Math.min(50, Math.max(1, parseInt(f.elements.cant.value) || 1));
+    if (modo === 'ex' && !act) return toast('Elige el activo de la lista (o cambia a "Activo nuevo")', 'error');
+    if (modo === 'nu' && !val('a_nombre')) return toast('Escribe el nombre del activo nuevo', 'error');
+    if (!areas.length && !confirm('No marcaste ninguna área de entrega. ¿Agregar igual?')) return;
+    const lugar = val('lugar');
+    const box = $('#res'); box.innerHTML = `<div class="card" style="margin-top:16px"><div class="prog-bar"><span id="agb" style="width:5%"></span></div><div id="agt" class="muted" style="margin-top:6px">Guardando…</div></div>`;
+    const paso = (pct, t) => { $('#agb').style.width = pct + '%'; $('#agt').textContent = t; };
+    let a = act;
+    if (modo === 'nu') {
+      const n = Math.max(0, ...DB.t.activos.map(x => parseInt(String(x.id).replace(/\D/g, '')) || 0)) + 1;
+      a = { id: 'A-' + String(n).padStart(3, '0'), nombre: val('a_nombre'), especificacion: val('a_especificacion'), codigo_peoplesoft: val('a_codigo_peoplesoft') || 'S/C PD', lugar,
+        frecuencia: val('a_frecuencia'), prioridad: val('a_prioridad'), instructivo: val('a_instructivo'), frecuencia_calib: val('a_frecuencia_calib'), asignaturas: val('a_asignaturas'),
+        calibracion: false, sin_recepcion: false, carrera_ar: areas.includes('AER'), carrera_en: areas.includes('EN'), carrera_me: areas.includes('ME'), areas,
+        cantidad_estandar: f.elements.a_cantidad_estandar.value === '' ? null : +f.elements.a_cantidad_estandar.value,
+        cantidad_necesaria: f.elements.a_cantidad_necesaria.value === '' ? null : +f.elements.a_cantidad_necesaria.value,
+        valor_unitario_uf: f.elements.a_valor_unitario_uf.value === '' ? null : +f.elements.a_valor_unitario_uf.value };
+      paso(15, 'Creando activo ' + a.id + '…');
+      await DB.insert('activos', a); reindex();
+    }
+    const series = cant > 1 ? (f.elements.series.value || '').split('\n').map(x => x.trim()) : [val('serie')];
+    const base = Math.max(0, ...(IX.eqBy[a.id] || []).map(x => parseInt(String(x.id).split('-').pop()) || 0));
+    const nuevos = Array.from({ length: cant }, (_, i) => ({ id: `${a.id}-${String(base + i + 1).padStart(2, '0')}`, activo_id: a.id, marca: val('marca'), modelo: val('modelo'), serie: series[i] || null,
+      codigo_inventario: val('codigo_inventario'), codigo_proyecto: val('codigo_proyecto'), fecha_llegada: val('fecha_llegada'), lugar, estado: val('estado') || 'Bueno',
+      calibracion: f.elements.calibracion.checked, areas, observaciones: val('observaciones') }));
+    paso(45, `Creando ${cant} equipo(s)…`);
+    await DB.insert('equipos', nuevos);
+    if (f.elements._ini.checked) {
+      paso(70, 'Registrando revisión de recepción…');
+      await DB.insert('mantenciones', nuevos.map(e => ({ activo_id: a.id, equipo_id: e.id, fecha: e.fecha_llegada || todayISO(), tipo: 'Preventiva',
+        descripcion: 'Revisión de recepción del equipo (ingreso al inventario).\n' + (DB.cfg('checklist') || ''), realizada_por: DB.cfg('responsable') || null, empresa: 'INTERNO' })));
+    }
+    paso(90, 'Actualizando plan e inventario…');
+    reindex(); await recalcAreasActivo(a.id); reindex();
+    paso(100, 'Listo');
+    box.innerHTML = `<div class="card" style="margin-top:16px;border-left:4px solid var(--ok,#2e7d32)"><h2>✓ ${cant === 1 ? 'Equipo agregado' : cant + ' equipos agregados'} a ${esc(a.id)} · ${esc(a.nombre)}</h2>
+      <p class="muted">Ya aparece${cant === 1 ? '' : 'n'} en el plan de mantención, el inventario (${esc(lugarNombre(lugar))}) y en Equipos. Ahora el activo tiene ${(IX.eqBy[a.id] || []).length} equipos.</p>
+      <div class="toolbar">${nuevos.map(e => `<a class="btn sm" href="#/equipo/${esc(e.id)}">Ver ${esc(e.id)}</a><a class="btn sm" href="#/imprimir/equipo/${esc(e.id)}">Ficha ${esc(e.id)}</a>`).join('')}
+      <a class="btn sm" href="#/activo/${esc(a.id)}">Ver activo</a><button class="btn sm primary" id="otro">Agregar otro</button></div></div>`;
+    $('#otro').onclick = () => routes.agregar(a.id);
+    toast(cant === 1 ? 'Equipo agregado en todos lados' : `${cant} equipos agregados en todos lados`);
   });
 };
 
