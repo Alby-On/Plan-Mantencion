@@ -472,6 +472,8 @@ routes.equipo = id => {
   <div class="card" style="margin-top:16px"><h2>Mantenciones y calibraciones (${ms.length})</h2>
    <p class="muted" style="margin-top:-6px">Incluye las registradas a este equipo y las registradas a todo el activo.</p>${mantTable(ms, true)}</div>`;
   $('#btnEdit').onclick = () => equipoForm(e);
+  const mvs = (DB.t.movimientos || []).filter(m => (m.equipo_ids || []).includes(id)).sort((x, y) => y.fecha_egreso.localeCompare(x.fecha_egreso));
+  if (mvs.length) view().insertAdjacentHTML('beforeend', `<div class="card" style="margin-top:16px"><h2>Egresos de la sede (${mvs.length})</h2><table class="tbl"><thead><tr><th class="c">Egreso</th><th class="c">Ingreso</th><th>Responsable</th><th>Observaciones</th><th>Guía</th></tr></thead><tbody>${mvs.map(m => `<tr><td class="c">${fmtD(m.fecha_egreso)}</td><td class="c">${m.fecha_ingreso ? fmtD(m.fecha_ingreso) : '<span class="chip st-porvencer">Fuera</span>'}</td><td>${esc(m.responsable)}</td><td>${esc(m.observaciones || '')}</td><td>${esc(m.guia_numero || '')}</td></tr>`).join('')}</tbody></table></div>`);
   if (vivo(e)) {
     $('#btnReg').onclick = () => mantForm({ activoId: e.activo_id, equipoId: id });
     $('#btnTras').onclick = () => trasladoForm({ activoId: e.activo_id, equipoIds: [id] });
@@ -1412,6 +1414,140 @@ async function exportTraslados() {
 }
 
 // =====================================================================
+// EGRESOS E INGRESOS DE EQUIPOS (salidas de la sede con guía de despacho)
+// =====================================================================
+const mvSt = { q: '', anio: '', estado: '', guia: '' };
+const lineaEquipo = e => { const a = IX.activo[e.activo_id] || {}; return [String(a.nombre || '').toUpperCase(), e.marca, e.modelo, 'ID ' + (e.codigo_inventario || e.id)].filter(Boolean).join(' '); };
+const mvPend = m => !m.fecha_ingreso;
+routes.egresos = () => {
+  if (DB.faltaMov) { view().innerHTML = `<h1 class="title">Egresos e ingresos</h1><div class="card"><b>Falta crear la tabla de movimientos en la base de datos.</b></div>`; return; }
+  const M = DB.t.movimientos || [];
+  const anios = [...new Set(M.map(m => m.fecha_egreso.slice(0, 4)))].sort().reverse();
+  const pend = M.filter(mvPend).length, anioAct = todayISO().slice(0, 4);
+  view().innerHTML = `
+  <div class="head"><div><h1 class="title">Egresos e ingresos</h1><p class="sub">Registro general de equipos y materiales que salen y vuelven a la sede, con respaldo de la guía de despacho.</p></div>
+  <div class="toolbar" style="margin:0"><button class="btn primary" id="newMv">+ Registrar egreso</button></div></div>
+  <div class="kpis" style="margin-bottom:16px">
+    <div class="kpi"><div class="n">${pend}</div><div class="l">Fuera de la sede (sin ingreso)</div></div>
+    <div class="kpi"><div class="n">${M.filter(m => m.fecha_egreso.startsWith(anioAct)).length}</div><div class="l">Egresos ${anioAct}</div></div>
+    <div class="kpi"><div class="n">${M.filter(m => m.guia_path).length}</div><div class="l">Con guía adjunta</div></div>
+    <div class="kpi"><div class="n">${M.length}</div><div class="l">Registros totales</div></div></div>
+  <div class="toolbar">
+    <input type="search" id="mq" placeholder="Equipo, código, responsable, motivo o N° guía" value="${esc(mvSt.q)}">
+    <select id="ma">${opts(anios, mvSt.anio, 'Todos los años')}</select>
+    <select id="me">${opts([['pend', 'Fuera de la sede (sin ingreso)'], ['dev', 'Ya ingresados']], mvSt.estado, 'Todos')}</select>
+    <select id="mg">${opts([['con', 'Con guía adjunta'], ['sin', 'Sin guía adjunta']], mvSt.guia, 'Con y sin guía')}</select>
+  </div><div id="mvTbl"></div>`;
+  $('#newMv').onclick = () => movForm();
+  const bind = (id, k) => $(id).oninput = ev => { mvSt[k] = ev.target.value; drawMov(); };
+  bind('#mq', 'q'); bind('#ma', 'anio'); bind('#me', 'estado'); bind('#mg', 'guia');
+  drawMov();
+};
+function drawMov() {
+  const q = norm(mvSt.q);
+  const rows = [...(DB.t.movimientos || [])].filter(m => (!mvSt.anio || m.fecha_egreso.startsWith(mvSt.anio)) && (!mvSt.estado || (mvSt.estado === 'pend') === mvPend(m))
+    && (!mvSt.guia || (mvSt.guia === 'con') === !!m.guia_path) && (!q || norm(`${m.equipos_texto} ${m.responsable} ${m.observaciones} ${m.guia_numero} ${(m.equipo_ids || []).join(' ')}`).includes(q)))
+    .sort((x, y) => y.fecha_egreso.localeCompare(x.fecha_egreso) || y.id - x.id);
+  const el = $('#mvTbl');
+  el.innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr><th class="c">Egreso</th><th class="c">Ingreso</th><th>Equipos / materiales</th><th>Responsable</th><th class="hide-m">Observaciones</th><th>Guía de despacho</th><th></th></tr></thead><tbody>
+  ${rows.map(m => { const ls = String(m.equipos_texto || '').split('\n').filter(l => l.trim() && !/^\d+ \d+ \d+$/.test(l.trim()));
+    return `<tr><td class="c">${fmtD(m.fecha_egreso)}</td><td class="c">${m.fecha_ingreso ? fmtD(m.fecha_ingreso) : `<span class="chip st-porvencer">Fuera</span><div><button class="btn sm" data-ing="${m.id}" style="margin-top:4px">Registrar ingreso</button></div>`}</td>
+    <td class="nm" style="max-width:360px">${esc(ls.slice(0, 2).join(' · '))}${ls.length > 2 ? ` <span class="muted">+${ls.length - 2} más</span>` : ''}</td><td>${esc(m.responsable)}</td><td class="hide-m">${esc(m.observaciones || '')}</td>
+    <td style="white-space:nowrap">${m.guia_numero ? `N° ${esc(m.guia_numero)}<br>` : ''}${m.guia_path ? `<button class="btn sm" data-f="${esc(m.guia_path)}">Ver guía</button>` : '<span class="muted">Sin archivo</span>'}${m.guia_retorno_path ? ` <button class="btn sm" data-f="${esc(m.guia_retorno_path)}">Retorno</button>` : ''}</td>
+    <td><button class="btn sm" data-ed="${m.id}">Editar</button></td></tr>`; }).join('')}
+  </tbody></table>${rows.length ? '' : '<div class="empty">Sin registros</div>'}</div><div class="count">${rows.length} registro(s)</div>`;
+  const byId = id => (DB.t.movimientos || []).find(m => String(m.id) === String(id));
+  $$('[data-ed]', el).forEach(b => b.onclick = () => movForm(byId(b.dataset.ed)));
+  $$('[data-ing]', el).forEach(b => b.onclick = () => ingresoForm(byId(b.dataset.ing)));
+  $$('[data-f]', el).forEach(b => b.onclick = () => guard(async () => { const u = await DB.fileUrl(b.dataset.f); u ? window.open(u, '_blank') : toast('No se encontró el archivo', 'error'); }));
+}
+function movForm(m, preEq) {
+  const nuevo = !m; m = m || { fecha_egreso: todayISO(), equipo_ids: [] };
+  const ids = [...(m.equipo_ids || [])];
+  const resp = [...new Set((DB.t.movimientos || []).map(x => x.responsable).filter(Boolean))].sort();
+  openModal(`<h2>${nuevo ? 'Registrar egreso' : 'Editar egreso / ingreso'}</h2>
+  <form class="form" id="mf">
+    <label>Fecha de egreso (préstamo)<input type="date" name="fecha_egreso" required value="${esc(m.fecha_egreso)}"></label>
+    <label>Responsable del equipo<input name="responsable" required value="${esc(m.responsable || '')}" list="respList"><datalist id="respList">${opts(resp)}</datalist></label>
+    <div class="full" style="grid-column:1/-1"><label style="margin-bottom:4px">Equipos del sistema (opcional)</label>
+      <div style="display:flex;gap:8px"><input id="mvEq" list="mvEqList" placeholder="Busca por ID, serie, código o nombre y presiona Agregar" style="flex:1;padding:8px 10px;border:1px solid var(--line2);border-radius:8px"><datalist id="mvEqList">${eqVivos().map(e => `<option value="${esc(e.id + ' · ' + ((IX.activo[e.activo_id] || {}).nombre || '') + (e.serie ? ' · S/N ' + e.serie : '') + (e.codigo_inventario ? ' · ' + e.codigo_inventario : ''))}">`).join('')}</datalist><button type="button" class="btn" id="mvAdd">Agregar</button></div>
+      <div id="mvIds" class="muted" style="margin-top:6px;font-size:12.5px"></div></div>
+    <label class="full">Equipos / materiales (un ítem por línea, como en la guía)<textarea name="equipos_texto" required style="min-height:120px">${esc(m.equipos_texto || '')}</textarea></label>
+    <label class="full">Observaciones (motivo, destino)<input name="observaciones" value="${esc(m.observaciones || '')}" placeholder="Ej: Feria de ciencias Liceo …, Calibraciones 2026"></label>
+    <label>N° guía de despacho<input name="guia_numero" value="${esc(m.guia_numero || '')}"></label>
+    <label>Guía de despacho emitida (PDF o foto)${m.guia_path ? ' · ya adjunta, sube otra para reemplazar' : ''}<input type="file" name="guia" accept=".pdf,image/*"></label>
+    <label>Fecha de devolución (ingreso)<input type="date" name="fecha_ingreso" value="${esc(m.fecha_ingreso || '')}"><span class="muted" style="font-size:12px">Déjala vacía si el equipo aún no vuelve</span></label>
+    <label>Guía / respaldo del retorno (opcional)${m.guia_retorno_path ? ' · ya adjunto' : ''}<input type="file" name="guia_ret" accept=".pdf,image/*"></label>
+  </form>
+  <div class="form-actions">${nuevo ? '' : '<button class="btn danger" id="del" style="margin-right:auto">Eliminar</button>'}<button class="btn" data-close>Cancelar</button><button class="btn primary" id="ok">Guardar</button></div>`, card => {
+    const ta = $('[name=equipos_texto]', card);
+    const drawIds = () => { $('#mvIds', card).innerHTML = ids.length ? 'Vinculados: ' + ids.map(i => `<span class="mono">${esc(i)}</span> <a href="javascript:void 0" data-x="${esc(i)}">✕</a>`).join(' · ') : 'Los equipos agregados desde aquí quedan vinculados a su ficha.';
+      $$('[data-x]', card).forEach(a => a.onclick = () => { ids.splice(ids.indexOf(a.dataset.x), 1); drawIds(); }); };
+    const addEq = id => { const e = IX.equipo[id]; if (!e) return toast('Elige un equipo de la lista', 'error'); if (!ids.includes(id)) { ids.push(id); ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + lineaEquipo(e); } $('#mvEq', card).value = ''; drawIds(); };
+    $('#mvAdd', card).onclick = () => addEq(($('#mvEq', card).value.match(/^A-\d+-\d+/) || [])[0]);
+    $('#mvEq', card).onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); $('#mvAdd', card).click(); } };
+    if (preEq) addEq(preEq); else drawIds();
+    $('#ok', card).onclick = () => guard(async () => {
+      const f = $('#mf', card); if (!f.reportValidity()) return;
+      const fd = new FormData(f), v = k => (fd.get(k) || '').trim() || null;
+      if (v('fecha_ingreso') && v('fecha_ingreso') < v('fecha_egreso') && !confirm('La fecha de devolución es anterior a la de egreso. ¿Guardar igual?')) return;
+      const r = { fecha_egreso: v('fecha_egreso'), fecha_ingreso: v('fecha_ingreso'), responsable: v('responsable'), equipos_texto: fd.get('equipos_texto').trim(), equipo_ids: ids, observaciones: v('observaciones'), guia_numero: v('guia_numero') };
+      const g = fd.get('guia'), gr = fd.get('guia_ret');
+      if (g && g.size) { const old = m.guia_path; r.guia_path = await DB.uploadFile(g, 'guias'); if (old) await DB.removeFile(old).catch(() => { }); }
+      if (gr && gr.size) { const old = m.guia_retorno_path; r.guia_retorno_path = await DB.uploadFile(gr, 'guias'); if (old) await DB.removeFile(old).catch(() => { }); }
+      if (nuevo) await DB.insert('movimientos', r); else await DB.update('movimientos', m.id, r);
+      closeModal(); reindex(); toast(nuevo ? 'Egreso registrado' : 'Registro actualizado'); render();
+    });
+    if (!nuevo) $('#del', card).onclick = () => guard(async () => {
+      if (!confirm('¿Eliminar este registro de egreso/ingreso y sus guías adjuntas? No se puede deshacer.')) return;
+      for (const pth of [m.guia_path, m.guia_retorno_path].filter(Boolean)) await DB.removeFile(pth).catch(() => { });
+      await DB.remove('movimientos', m.id); closeModal(); reindex(); toast('Registro eliminado'); render();
+    });
+  });
+}
+function ingresoForm(m) {
+  openModal(`<h2>Registrar ingreso</h2><p class="muted" style="margin-top:-8px">Egreso del ${fmtD(m.fecha_egreso)} · ${esc(m.responsable)}</p>
+  <form class="form" id="if"><label>Fecha de devolución<input type="date" name="fecha" required value="${todayISO()}"></label>
+  <label>Guía / respaldo del retorno (opcional)<input type="file" name="guia_ret" accept=".pdf,image/*"></label></form>
+  <div class="form-actions"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="ok">Guardar ingreso</button></div>`, card => {
+    $('#ok', card).onclick = () => guard(async () => {
+      const f = $('#if', card); if (!f.reportValidity()) return;
+      const fd = new FormData(f), r = { fecha_ingreso: fd.get('fecha') };
+      const gr = fd.get('guia_ret'); if (gr && gr.size) r.guia_retorno_path = await DB.uploadFile(gr, 'guias');
+      await DB.update('movimientos', m.id, r); closeModal(); reindex(); toast('Ingreso registrado'); render();
+    });
+  });
+}
+async function exportEgresos(anio) {
+  const rows = [...(DB.t.movimientos || [])].filter(m => !anio || m.fecha_egreso.startsWith(anio)).sort((x, y) => x.fecha_egreso.localeCompare(y.fecha_egreso) || x.id - y.id);
+  if (!rows.length) return toast('No hay registros para exportar', 'error');
+  const cols = ['A', 'B', 'C', 'D', 'E'], styles = [9, 10, 7, 7, 8];
+  let r = 5;
+  const xml = rows.map(m => { r++; return xRow(r, cols, styles, [m.equipos_texto, m.responsable, { d: m.fecha_egreso }, m.fecha_ingreso ? { d: m.fecha_ingreso } : '',
+    [m.observaciones, m.guia_numero ? `Guía de despacho N° ${m.guia_numero}` : ''].filter(Boolean).join(' · ')], 'ht="30" customHeight="1"'); }).join('');
+  const ys = [...new Set(rows.map(m => m.fecha_egreso.slice(0, 4)))].sort();
+  await xlsxPlantilla('plantillas/egresos.xlsx', 'xl/worksheets/sheet1.xml', xml, r, `Egresos_e_Ingresos_de_Equipos_de_Laboratorio-Taller_${ys.length > 1 ? ys[0] + '_-_' + ys[ys.length - 1] : ys[0]}.xlsx`);
+  toast(`Exportados ${rows.length} registros`);
+}
+async function zipGuias(anio) {
+  const rows = (DB.t.movimientos || []).filter(m => (m.guia_path || m.guia_retorno_path) && (!anio || m.fecha_egreso.startsWith(anio)));
+  if (!rows.length) return toast('No hay guías adjuntas para descargar', 'error');
+  const JSZip = await vendor('js/vendor/jszip.min.js', 'JSZip'), zip = new JSZip();
+  const paths = rows.flatMap(m => [m.guia_path, m.guia_retorno_path].filter(Boolean)), urls = await DB.fileUrls(paths);
+  const limpia = t => String(t || '').replace(/[\\/:*?"<>|\n]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 60);
+  let i = 0;
+  for (const m of rows) for (const [pth, tipo] of [[m.guia_path, 'Guia'], [m.guia_retorno_path, 'Retorno']]) {
+    if (!pth || !urls[pth]) continue;
+    const b = await fetch(urls[pth]).then(x => x.ok ? x.blob() : null).catch(() => null); if (!b) continue;
+    const ext = (pth.match(/\.[a-z0-9]+$/i) || [''])[0];
+    zip.file(`${m.fecha_egreso.slice(0, 4)}/${m.fecha_egreso} ${tipo}${m.guia_numero ? ' N' + limpia(m.guia_numero) : ''} - ${limpia(m.responsable)}${ext}`, b); i++;
+  }
+  const blob = await zip.generateAsync({ type: 'blob' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `Guias_de_despacho${anio ? '_' + anio : ''}_${todayISO()}.zip`; a.click();
+  toast(`${i} guía(s) descargadas`);
+}
+
+// =====================================================================
 // FICHAS E INFORMES
 // =====================================================================
 routes.fichas = () => {
@@ -1447,12 +1583,17 @@ routes.fichas = () => {
       <button class="btn" id="xCal">Calibraciones (Excel)</button>
       <button class="btn" id="xTr">Registro de traslados (Excel)</button>
       <button class="btn" id="xBj">Historial de bajas (Excel)</button></div></div>
+  </div>
+  <div class="card" style="margin-top:16px"><h2>Egresos e ingresos de equipos</h2><p class="muted">Registro general en el formato oficial y respaldo de las guías de despacho adjuntas.</p>
+    <div class="toolbar"><select id="egA">${opts([...new Set((DB.t.movimientos || []).map(m => m.fecha_egreso.slice(0, 4)))].sort().reverse(), '', 'Todos los años')}</select>
+    <button class="btn" id="xEg">Egresos e ingresos (Excel, formato oficial)</button><button class="btn" id="zGuias">Guías de despacho (ZIP)</button></div>
   </div>`;
   $('#goA').onclick = () => $('#fa').value ? go('#/imprimir/activo/' + $('#fa').value) : toast('Elige un activo', 'error');
   $('#goL').onclick = () => $('#fl').value ? go('#/imprimir/lugar/' + encodeURIComponent($('#fl').value)) : toast('Elige un lugar', 'error');
   $('#goT').onclick = () => go('#/imprimir/todos');
   $('#goE').onclick = () => { const id = ($('#fe').value.match(/^A-\d+-\d+/) || [])[0]; id && DB.t.equipos.some(e => e.id === id) ? go('#/imprimir/equipo/' + id) : toast('Elige un equipo de la lista', 'error'); };
   $('#xCal').onclick = () => guard(exportCalibraciones); $('#xTr').onclick = () => guard(exportTraslados); $('#xBj').onclick = () => guard(exportBajas);
+  $('#xEg').onclick = () => guard(() => exportEgresos($('#egA').value)); $('#zGuias').onclick = () => guard(() => zipGuias($('#egA').value));
   $('#xPlan').onclick = () => guard(() => exportPlan()); $('#xInv').onclick = () => guard(() => exportInventario()); $('#xHist').onclick = () => guard(exportHist);
   const selA = $('#selArea'), need = () => { if (!selA.value) { toast('Elige un área', 'error'); return false; } return true; };
   selA.onchange = () => { const n = eqVivos().filter(e => tieneArea(e, selA.value)).length; $('#areaInfo').textContent = selA.value ? `${n} equipos · ${DB.t.activos.filter(a => tieneArea(a, selA.value)).length} activos` : ''; };
