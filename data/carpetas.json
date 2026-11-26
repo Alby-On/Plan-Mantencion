@@ -171,5 +171,10 @@
 "9.- LUM|Banco de Entrenamiento Neumático-PLC": "A-010",
 "9.- LUM|Banco de entrenamiento Hidráulico-PLC": "A-009",
 "9.- LUM|Compresor de aire movil": "A-032",
-"9.- LUM|Simulador de Procesos con PLC": "A-141"
+"9.- LUM|Simulador de Procesos con PLC": "A-141",
+"9.- TUM|Banco de Entrenamiento Electroneumático-PLC": "A-008",
+"9.- TUM|Banco de Entrenamiento Neumático-PLC": "A-010",
+"9.- TUM|Banco de entrenamiento Hidráulico-PLC": "A-009",
+"9.- TUM|Compresor de aire movil": "A-032",
+"9.- TUM|Simulador de Procesos con PLC": "A-141"
 }
