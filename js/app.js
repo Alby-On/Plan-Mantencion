@@ -280,7 +280,7 @@ routes.inventario = () => {
   const total = DB.t.equipos.length;
   view().innerHTML = `
   <div class="head"><div><h1 class="title">Inventario de activos</h1><p class="sub">Cantidad de equipos por activo. El inventario por lugar cuenta los equipos según su ubicación.</p></div>
-  <div class="toolbar" style="margin:0"><button class="btn" id="btnXls">Exportar Excel (general y por lugar)</button><a class="btn" href="#/imprimir/informe-inventario/${encodeURIComponent(invSt.tab)}">Imprimir</a></div></div>
+  <div class="toolbar" style="margin:0"><button class="btn" id="btnXls">Exportar Excel</button><a class="btn" href="#/imprimir/informe-inventario/${encodeURIComponent(invSt.tab)}">Imprimir</a></div></div>
   <div class="tabs" id="invTabs"><button data-t="" class="${invSt.tab === '' ? 'on' : ''}">General<span class="cnt">${total}</span></button>
   ${L.map(l => `<button data-t="${esc(l.codigo)}" class="${invSt.tab === l.codigo ? 'on' : ''}">${esc(l.codigo)}<span class="cnt">${DB.t.equipos.filter(e => e.lugar === l.codigo).length}</span></button>`).join('')}</div>
   <div class="toolbar"><input type="search" id="iq" placeholder="Filtrar activos" value="${esc(invSt.q)}"><select id="iarea">${areaOpts(invSt.area, 'Todas las áreas', [['none', 'Sin área asignada']])}</select></div>
@@ -1199,7 +1199,7 @@ routes.fichas = () => {
       <a class="btn" href="#/imprimir/informe-plan">Plan de mantención (imprimir)</a>
       <button class="btn" id="xPlan">Plan de mantención (Excel)</button>
       <a class="btn" href="#/imprimir/informe-inventario/">Inventario general (imprimir)</a>
-      <button class="btn" id="xInv">Inventario general y por lugar (Excel)</button>
+      <button class="btn" id="xInv">Inventario (Excel, formato oficial)</button>
       <button class="btn" id="xHist">Historial completo de mantenciones (Excel)</button></div></div>
   </div>`;
   $('#goA').onclick = () => $('#fa').value ? go('#/imprimir/activo/' + $('#fa').value) : toast('Elige un activo', 'error');
@@ -1279,35 +1279,82 @@ function informeInv(lugar) {
 async function xlsx() { await loadScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'); return window.XLSX; }
 const dCell = iso => iso ? new Date(iso + 'T12:00:00') : null;
 function sheet(X, rows, widths) { const ws = X.utils.json_to_sheet(rows, { cellDates: true }); ws['!cols'] = (widths || []).map(w => ({ wch: w })); return ws; }
+// ---- Exportación con el formato oficial (plantillas/*.xlsx): mismas columnas, anchos, estilos y validaciones
+let EXTRAS = null;
+async function extrasPlantilla() { if (!EXTRAS) EXTRAS = await fetch('data/plantilla_extras.json').then(r => r.ok ? r.json() : {}).catch(() => ({})); return EXTRAS; }
+const xEsc = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+const xSerial = iso => Math.round((Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) - Date.UTC(1899, 11, 30)) / 86400000);
+// celda: valor (string/number), {f:'FORMULA'}, {d:'YYYY-MM-DD'} o vacío
+function xCell(ref, st, v) {
+  if (v == null || v === '') return `<c r="${ref}" s="${st}"/>`;
+  if (typeof v === 'object' && v.f) return `<c r="${ref}" s="${st}"><f>${xEsc(v.f)}</f></c>`;
+  if (typeof v === 'object' && v.d) return `<c r="${ref}" s="${st}"><v>${xSerial(v.d)}</v></c>`;
+  if (typeof v === 'number' && isFinite(v)) return `<c r="${ref}" s="${st}"><v>${v}</v></c>`;
+  return `<c r="${ref}" s="${st}" t="inlineStr"><is><t xml:space="preserve">${xEsc(v)}</t></is></c>`;
+}
+function xRow(r, cols, styles, vals, attrs) {
+  return `<row r="${r}" spans="1:${cols.length}" ${attrs}>${cols.map((c, i) => xCell(c + r, typeof styles[i] === 'function' ? styles[i](vals[i]) : styles[i], vals[i])).join('')}</row>`;
+}
+async function xlsxPlantilla(url, sheetPath, rowsXml, last, nombre) {
+  const JSZip = await vendor('js/vendor/jszip.min.js', 'JSZip');
+  const buf = await fetch(url, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('No se encontró la plantilla ' + url); return r.arrayBuffer(); });
+  const zip = await JSZip.loadAsync(buf);
+  const sh = await zip.file(sheetPath).async('string');
+  zip.file(sheetPath, sh.replace('{{ROWS}}', rowsXml).replace(/\{\{LAST\}\}/g, last));
+  const wb = await zip.file('xl/workbook.xml').async('string');
+  zip.file('xl/workbook.xml', wb.replace(/\{\{LAST\}\}/g, last));
+  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre; a.click();
+}
+const codNum = c => { const l = DB.t.lugares.find(x => x.codigo === c); return l; };
+function lugarPlan(c) { const l = codNum(c); if (!l) return c || ''; const n = l.codigo === 'PATIO DIDÁCTICO ER' ? 'Patio Didáctico ER' : l.codigo; return `${l.orden ?? ''}.- ${n}`; }
+const LUG_INV = { TIED: '1.- TIED', LEE: '2.- LEE', LPMB: '3.- LPMB', TIC: '4.- TIC', LCEM: '5.- LCEM', LAU: '6.- LAU', LCP: '7.- LCP', TUM: '8.- TUM', LEDM: '9.- LEDM', 'PATIO DIDÁCTICO ER': '11.- PATIO DIDACTICO', 'PAÑOL': '12.- PAÑOL' };
+const lugarInv = c => LUG_INV[c] || c || '';
+const aplica = (a, area, flag) => ((a.areas || []).length ? tieneArea(a, area) : a[flag]) ? 'Aplica' : '';
+const sinCod = c => !c || /^s\s*\/?\s*c\s*\/?\s*pd$/i.test(String(c).trim());
+const nomArea = area => area ? '_' + AREA_CARPETA[area][0].replace(/\s+/g, '_') : '';
+
 async function exportPlan(area) {
-  const X = await xlsx();
-  const rows = sortRows(DB.t.activos.filter(a => !area || tieneArea(a, area)).map(a => ({ a, ...IX.calc[a.id] })), 'nombre', 1).map(r => ({
-    'CODIGO INVENTARIO PEOPLESOFT': r.a.codigo_peoplesoft, 'EQUIPO': r.a.nombre, 'ESPECIFICACION TECNICA DETALLADA': r.a.especificacion,
-    'ACTIVIDAD': r.a.sin_recepcion ? 'Sin Recepción' : (r.ultM ? r.ultM.descripcion : ''), 'FRECUENCIA': r.a.frecuencia, 'PRIORIDAD': r.a.prioridad,
-    'FECHA ULTIMA MANTENCIÓN REALIZADA': dCell(r.ult), 'MANTENCIÓN REALIZADA POR': r.ultM ? r.ultM.realizada_por : '', 'Vence': dCell(r.prox), 'Dias Restantes': r.dias,
-    'Estado': EST[r.estado][0], 'Calibración': r.a.calibracion ? 'Aplica Calibración' : 'No Aplica Calibración', 'Próxima calibración': dCell(r.proxCal),
-    'Instructivo': r.a.instructivo, 'Áreas de entrega': (r.a.areas || []).join(', '), 'Lugar': r.a.lugar, 'Exist.': r.nEq, 'Estandar': r.a.cantidad_estandar, 'Equipos al día': r.eqAlDia,
-    'Automatizacion y Robotica': r.a.carrera_ar ? 'Aplica' : '', 'Energia': r.a.carrera_en ? 'Aplica' : '', 'Mecatronica': r.a.carrera_me ? 'Aplica' : ''
-  }));
-  const wb = X.utils.book_new();
-  X.utils.book_append_sheet(wb, sheet(X, rows, [22, 34, 40, 30, 11, 9, 14, 18, 12, 9, 12, 20, 14, 24, 14, 7, 8, 8, 10, 8, 10]), 'PLAN');
-  X.writeFile(wb, `Plan_de_Mantencion_${area ? area + '_' : ''}${todayISO()}.xlsx`, { cellDates: true });
+  const ex = await extrasPlantilla();
+  const acts = DB.t.activos.filter(a => !area || tieneArea(a, area)).sort((x, y) => x.nombre.localeCompare(y.nombre, 'es', { sensitivity: 'base' }));
+  const cols = ['A','B','C','D','E','F','G','H','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z','AA','AB'];
+  const chkSt = [17, 17, 18, 18, 18, 18, 17, 17, 17];
+  const ap = v => v ? 129 : 27;
+  const styles = [38, 39, 86, 40, 41, 41, 42, 43, 25, 71, 20, 20, 14, 15, 16, ...chkSt, 19, v => v ? 128 : 27, ap, ap];
+  const meses = { Mensual: 1, Semestral: 6, Anual: 12 };
+  let r = 2;
+  const xml = acts.map(a => {
+    r++;
+    const c = IX.calc[a.id] || {}, chk = (ex[a.id] || {}).chk || Array(9).fill(null);
+    const cal = a.calibracion || (IX.eqBy[a.id] || []).some(e => e.calibracion);
+    const vals = [a.codigo_peoplesoft || '', a.nombre, a.especificacion || '', c.ultM ? c.ultM.descripcion || '' : '', a.frecuencia || '', a.prioridad || '',
+      c.ult ? { d: c.ult } : '', c.ultM ? (c.ultM.realizada_por || DB.cfg('responsable') || 'Jaime Jimenez') : '',
+      c.ult ? { f: `EDATE(G${r},${meses[a.frecuencia] || 12})` } : '', c.ult ? { f: `I${r}-$I$1` } : '',
+      cal ? 'Aplica Calibración' : 'No Aplica Calibración', a.instructivo || '', lugarPlan(a.lugar), c.nEq ?? 0, a.cantidad_estandar ?? '',
+      ...chk.map(v => v == null ? '' : v), { f: `(P${r}+V${r}+X${r})/3` },
+      aplica(a, 'AER', 'carrera_ar'), aplica(a, 'EN', 'carrera_en'), aplica(a, 'ME', 'carrera_me')];
+    return xRow(r, cols, styles, vals, 'ht="135" customHeight="1" thickTop="1" thickBot="1"');
+  }).join('');
+  await xlsxPlantilla('plantillas/plan.xlsx', 'xl/worksheets/sheet1.xml', xml, Math.max(r, 3), `Plan_de_Mantencion${nomArea(area)}_${todayISO()}.xlsx`);
+  toast(`Plan exportado: ${acts.length} activos`);
 }
 async function exportInventario(area) {
   area = area || '';
-  const X = await xlsx(), wb = X.utils.book_new();
-  const mk = lugar => invRows(lugar, area).sort((x, y) => x.nombre.localeCompare(y.nombre, 'es')).map(r => ({
-    'Código Inventario PeopleSoft': r.codigo, 'Equipo': r.nombre, 'Automatización y Robótica': r._a.carrera_ar ? 'Aplica' : '', 'Energía': r._a.carrera_en ? 'Aplica' : '', 'Mecatrónica': r._a.carrera_me ? 'Aplica' : '',
-    'Especificación Técnica Detallada': r.especificacion, 'Asignaturas': r._a.asignaturas, 'Lugar de Almacenamiento': lugar || r.lugar, 'Cantidad Total Existente': r.cant,
-    'Cantidad Estándar': r.estandar, 'Cantidad Necesaria': r.necesaria, 'Bueno': r.bueno, 'Reparable': r.rep, 'Malo': r.malo, 'Valor Unitario UF (c/iva)': r.valor,
-    'Valor Total UF (c/iva)': r.valor != null ? Math.round(r.valor * r.cant * 100) / 100 : null, 'Observaciones': r._a.observaciones }));
-  const W = [22, 34, 10, 9, 10, 40, 30, 14, 10, 10, 10, 8, 9, 7, 12, 12, 30];
-  X.utils.book_append_sheet(wb, sheet(X, mk(''), W), 'General');
-  lugaresOrden().forEach(l => { const r = mk(l.codigo); if (r.length) X.utils.book_append_sheet(wb, sheet(X, r, W), l.codigo.slice(0, 31)); });
-  const eq = DB.t.equipos.filter(e => !area || tieneArea(e, area)).map(e => ({ 'ID equipo': e.id, 'ID activo': e.activo_id, 'Activo': (IX.activo[e.activo_id] || {}).nombre, 'Marca': e.marca, 'Modelo': e.modelo, 'Serie': e.serie,
-    'Código inventario': e.codigo_inventario, 'Código proyecto': e.codigo_proyecto, 'Fecha llegada': dCell(e.fecha_llegada), 'Lugar': e.lugar, 'Estado': e.estado, 'Áreas de entrega': (e.areas || []).join(', '), 'Observaciones': e.observaciones }));
-  X.utils.book_append_sheet(wb, sheet(X, eq, [12, 9, 34, 14, 14, 16, 20, 18, 12, 12, 10, 30]), 'Equipos');
-  X.writeFile(wb, `Inventario_${area ? area + '_' : ''}${todayISO()}.xlsx`, { cellDates: true });
+  const ex = await extrasPlantilla();
+  const rows = invRows('', area).filter(x => !area || x.cant > 0).sort((x, y) => x.nombre.localeCompare(y.nombre, 'es', { sensitivity: 'base' }));
+  const cols = ['A','B','C','D','E','F','G','H','I','J','K','L','M','N','O','P','Q','R'];
+  const styles = [29, 38, 88, 97, 101, 28, 29, 28, 49, 58, 58, 29, 58, 30, 30, 31, 31, 30];
+  let r = 5;
+  const n0 = v => v ? v : '';
+  const xml = rows.map(x => {
+    r++; const a = x._a;
+    const vals = [sinCod(x.codigo) ? 'SC/PD' : x.codigo, x.nombre, aplica(a, 'AER', 'carrera_ar'), aplica(a, 'EN', 'carrera_en'), aplica(a, 'ME', 'carrera_me'),
+      x.especificacion || '', (ex[a.id] || {}).car || '', a.asignaturas || '', lugarInv(a.lugar), x.cant, x.necesaria ?? '', { f: `MAX(K${r}-J${r}, 0)` },
+      n0(x.bueno), n0(x.rep), n0(x.malo), x.valor ?? '', x.valor != null ? Math.round(x.valor * x.cant * 100) / 100 : '', a.observaciones || ''];
+    return xRow(r, cols, styles, vals, 'ht="60" customHeight="1"');
+  }).join('');
+  await xlsxPlantilla('plantillas/inventario.xlsx', 'xl/worksheets/sheet3.xml', xml, Math.max(r, 6), `Inventario_de_Laboratorio-Taller${nomArea(area)}_${todayISO()}.xlsx`);
+  toast(`Inventario exportado: ${rows.length} activos`);
 }
 async function exportHist() {
   const X = await xlsx(), wb = X.utils.book_new();
