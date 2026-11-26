@@ -323,23 +323,24 @@ function drawInv() {
 const eqSt = { q: '', lugar: '', estado: '', datos: '', key: 'id', dir: 1, limit: 200, area: '' };
 routes.equipos = () => {
   view().innerHTML = `
-  <div class="head"><div><h1 class="title">Equipos</h1><p class="sub">Cada equipo físico con su ficha. Busca por serie, marca, modelo o código.</p></div><div class="toolbar" style="margin:0"><button class="btn" id="impF">Importar fotos…</button><button class="btn primary" id="newEq">+ Nuevo equipo</button></div></div>
+  <div class="head"><div><h1 class="title">Equipos</h1><p class="sub">Cada equipo físico con su ficha. Busca por serie, marca, modelo o código.</p></div><div class="toolbar" style="margin:0"><button class="btn" id="impF">Importar fotos…</button><button class="btn" id="zipEq">Exportar fichas (ZIP)</button><button class="btn primary" id="newEq">+ Nuevo equipo</button></div></div>
   <div class="toolbar">
     <input type="search" id="eq" placeholder="Serie, marca, modelo, código o activo" value="${esc(eqSt.q)}">
     <select id="el">${lugarOpts(eqSt.lugar).replace('— Sin lugar —', 'Todos los lugares')}</select>
     <select id="ee">${opts(['Bueno', 'Reparable', 'Malo', 'Dado de baja'], eqSt.estado, 'Todos los estados')}</select>
     <select id="earea">${areaOpts(eqSt.area, 'Todas las áreas', [['none', 'Sin área asignada']])}</select>
     <select id="ed">${opts([['falta', 'Faltan datos (marca/modelo/serie)'], ['ok', 'Con datos completos'], ['cal', 'Con calibración (etiquetados)']], eqSt.datos, 'Todos')}</select>
-  </div><div id="eqTbl"></div>`;
+  </div><div id="zipEqProg"></div><div id="eqTbl"></div>`;
   $('#impF').onclick = () => importarFotos();
+  $('#zipEq').onclick = () => guard(() => zipFichasArea(eqSt.area && eqSt.area !== 'none' ? eqSt.area : '', filtrarEq(), '#zipEqProg'));
   $('#newEq').onclick = nuevoEquipo;
   const bind = (id, k) => $(id).oninput = e => { eqSt[k] = e.target.value; eqSt.limit = 200; drawEq(); };
   bind('#eq', 'q'); bind('#el', 'lugar'); bind('#ee', 'estado'); bind('#ed', 'datos'); bind('#earea', 'area');
   drawEq();
 };
-function drawEq() {
+function filtrarEq() {
   const q = norm(eqSt.q);
-  let rows = DB.t.equipos.map(e => ({ ...e, activo: (IX.activo[e.activo_id] || {}).nombre })).filter(e => {
+  return DB.t.equipos.map(e => ({ ...e, activo: (IX.activo[e.activo_id] || {}).nombre })).filter(e => {
     if (q && !norm(`${e.id} ${e.activo} ${e.marca} ${e.modelo} ${e.serie} ${e.codigo_inventario}`).includes(q)) return false;
     if (eqSt.lugar && e.lugar !== eqSt.lugar) return false;
     if (eqSt.estado && e.estado !== eqSt.estado) return false;
@@ -350,6 +351,9 @@ function drawEq() {
     if (eqSt.datos === 'cal' && !e.calibracion) return false;
     return true;
   });
+}
+function drawEq() {
+  let rows = filtrarEq();
   rows = sortRows(rows, eqSt.key, eqSt.dir);
   const el = $('#eqTbl'), shown = rows.slice(0, eqSt.limit);
   el.innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr>
@@ -873,13 +877,13 @@ async function bufDe(path) {
   return { data: new Uint8Array(await blob.arrayBuffer()), w, h };
 }
 function rutaFicha(e, area) {
-  const [base, sub] = AREA_CARPETA[area];
+  const base = area && AREA_CARPETA[area] ? AREA_CARPETA[area][0] : 'Sin area';
   const o = (e.observaciones || '').match(/^Ficha original:\s*([^/]+)\/([^/]+)\/(.+)$/);
-  const limpia = t => String(t).replace(/[\\/:*?"<>|]+/g, '-').trim();
+  const limpia = t => String(t).replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim();
   let sala, act, file;
   if (o) { sala = o[1].replace(/^(\d+\.-\s*)LUM$/i, '$1TUM'); act = o[2]; file = o[3].replace(/\.docx?$/i, ''); }
   else { const l = lugaresOrden().findIndex(x => x.codigo === e.lugar); sala = `${l >= 0 ? l : 99}.- ${e.lugar || 'SIN LUGAR'}`; act = (IX.activo[e.activo_id] || {}).nombre || e.activo_id; file = e.codigo_inventario || e.id; }
-  return `${base}/${sub}/${limpia(sala)}/${limpia(act)}/9.- Mantenimiento/${limpia(file)}.docx`;
+  return `${limpia(base)}/${limpia(sala)}/${limpia(act)}/${limpia(file)}.docx`;
 }
 function fichaDocx(D, e, firma, logo) {
   const { Document, Paragraph, Table, TableRow, TableCell, TextRun, WidthType, AlignmentType, ImageRun, BorderStyle, ShadingType, VerticalAlign, TableLayoutType } = D;
@@ -926,25 +930,39 @@ function fichaDocx(D, e, firma, logo) {
     new Paragraph({ children: [new TextRun({ ...F, text: 'Nombre – Firma Colaborador' })] })
   ] }] });
 }
-async function zipFichasArea(area) {
-  const eqs = DB.t.equipos.filter(e => tieneArea(e, area)).sort((x, y) => rutaFicha(x, area).localeCompare(rutaFicha(y, area), 'es', { numeric: true }));
-  if (!eqs.length) return toast('Esa área no tiene equipos asignados', 'error');
-  const box = $('#zipProg');
-  box.innerHTML = `<div class="prog" style="margin-top:12px"><div class="prog-bar"><span id="zpb"></span></div><div id="zpt" class="muted" style="margin-top:6px">Preparando…</div></div>`;
+// Exporta fichas Word en ZIP: Área/Sala/Activo/ficha.docx. Un equipo con varias áreas va en cada una.
+async function zipFichasArea(area, equipos, boxSel = '#zipProg') {
+  const areas = area ? [area] : Object.keys(AREAS);
+  const base = equipos || DB.t.equipos;
+  const pares = [];
+  for (const e of base) {
+    const suyas = areas.filter(ar => tieneArea(e, ar));
+    if (suyas.length) suyas.forEach(ar => pares.push([e, ar]));
+    else if (!area) pares.push([e, null]);
+  }
+  pares.sort((x, y) => rutaFicha(x[0], x[1]).localeCompare(rutaFicha(y[0], y[1]), 'es', { numeric: true }));
+  if (!pares.length) return toast('No hay equipos para exportar con ese filtro', 'error');
+  const nEq = new Set(pares.map(p => p[0].id)).size;
+  const box = $(boxSel);
+  box.innerHTML = `<div class="prog" style="margin:12px 0"><div class="prog-bar"><span id="zpb"></span></div><div id="zpt" class="muted" style="margin-top:6px">Preparando…</div></div>`;
   const D = await vendor('js/vendor/docx.umd.js', 'docx'), JSZip = await vendor('js/vendor/jszip.min.js', 'JSZip');
   const firma = await bufDe(DB.cfg('firma')).catch(() => null), logo = await bufDe(DB.cfg('logo')).catch(() => null);
-  const zip = new JSZip(), usados = new Set();
-  for (let i = 0; i < eqs.length; i++) {
-    const e = eqs[i]; let ruta = rutaFicha(e, area);
+  const zip = new JSZip(), usados = new Set(), cache = {}, porArea = {};
+  for (let i = 0; i < pares.length; i++) {
+    const [e, ar] = pares[i]; let ruta = rutaFicha(e, ar);
     if (usados.has(ruta)) ruta = ruta.replace(/\.docx$/, ` (${e.id}).docx`);
     usados.add(ruta);
-    zip.file(ruta, await D.Packer.toBlob(fichaDocx(D, e, firma, logo)));
-    if (i % 5 === 0 || i === eqs.length - 1) { $('#zpb').style.width = ((i + 1) / eqs.length * 100).toFixed(1) + '%'; $('#zpt').textContent = `Ficha ${i + 1} de ${eqs.length} · ${(IX.activo[e.activo_id] || {}).nombre || ''}`; await new Promise(r => setTimeout(r)); }
+    cache[e.id] = cache[e.id] || await D.Packer.toBlob(fichaDocx(D, e, firma, logo));
+    zip.file(ruta, cache[e.id]);
+    porArea[ar || 'Sin área'] = (porArea[ar || 'Sin área'] || 0) + 1;
+    if (i % 5 === 0 || i === pares.length - 1) { $('#zpb').style.width = ((i + 1) / pares.length * 100).toFixed(1) + '%'; $('#zpt').textContent = `Ficha ${i + 1} de ${pares.length} · ${(IX.activo[e.activo_id] || {}).nombre || ''}`; await new Promise(r => setTimeout(r)); }
   }
   $('#zpt').textContent = 'Comprimiendo…';
-  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `Entrega_${AREA_CARPETA[area][0].replace(/\s+/g, '_')}_${todayISO()}.zip`; a.click();
-  $('#zpt').textContent = `Listo: ${eqs.length} fichas${firma ? '' : ' (sin firma: súbela en Configuración)'}.`;
+  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }, m => { $('#zpb').style.width = m.percent.toFixed(1) + '%'; });
+  const nombre = area ? AREA_CARPETA[area][0].replace(/\s+/g, '_') : 'Todas_las_areas';
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `Fichas_${nombre}_${todayISO()}.zip`; a.click();
+  const det = Object.entries(porArea).map(([k, v]) => `${AREAS[k] || k}: ${v}`).join(' · ');
+  $('#zpt').textContent = `Listo: ${pares.length} fichas de ${nEq} equipos (${det})${firma ? '' : ' · sin firma: súbela en Configuración'}.`;
 }
 
 // =====================================================================
@@ -1161,7 +1179,8 @@ routes.fichas = () => {
     <p class="muted">Todo lo de un área en un paso: las fichas de sus equipos (con tu firma) y el plan e inventario filtrados por esa área. Un equipo que pertenece a varias áreas aparece en cada una.</p>
     <div class="toolbar"><select id="selArea">${areaOpts('', 'Elegir área…')}</select><span id="areaInfo" class="muted"></span></div>
     <div class="toolbar">
-      <button class="btn dark" id="aZip">Descargar fichas Word en carpetas (ZIP)</button>
+      <button class="btn dark" id="aZip">Descargar fichas Word de esta área (ZIP)</button>
+      <button class="btn dark" id="aZipT">Descargar fichas de TODAS las áreas (ZIP)</button>
       <button class="btn" id="aPrint">Ver / imprimir fichas (PDF)</button>
       <button class="btn" id="aPlan">Plan del área (Excel)</button>
       <button class="btn" id="aInv">Inventario del área (Excel)</button>
@@ -1193,6 +1212,7 @@ routes.fichas = () => {
   $('#aPlan').onclick = () => need() && guard(() => exportPlan(selA.value));
   $('#aInv').onclick = () => need() && guard(() => exportInventario(selA.value));
   $('#aZip').onclick = () => need() && guard(() => zipFichasArea(selA.value));
+  $('#aZipT').onclick = () => guard(() => zipFichasArea(''));
 };
 
 routes.imprimir = async (kind, arg) => {
