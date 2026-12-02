@@ -1779,6 +1779,23 @@ async function exportHist() {
 // =====================================================================
 // CONFIGURACIÓN
 // =====================================================================
+async function rutCard() {
+  if (DB.mode !== 'supabase' || !$('#rutInfo')) return;
+  const { data } = await DB.sb.from('login_rut').select('rut').limit(5);
+  const actual = (data || [])[0];
+  $('#rutInfo').innerHTML = actual ? `RUT vinculado: <b>${esc(fmtRut(actual.rut))}</b>` : 'Aún no tienes un RUT vinculado.';
+  $('#rutDel').style.display = actual ? '' : 'none';
+  $('#rutIn').onblur = () => { if ($('#rutIn').value) $('#rutIn').value = fmtRut($('#rutIn').value); };
+  $('#rutSave').onclick = () => guard(async () => {
+    const r = normRut($('#rutIn').value);
+    if (!rutValido(r)) return toast('RUT inválido (revisa el dígito verificador)', 'error');
+    if (actual) { const { error } = await DB.sb.from('login_rut').delete().eq('rut', actual.rut); if (error) throw error; }
+    const { error } = await DB.sb.from('login_rut').insert({ rut: r, email: DB.user.email });
+    if (error) throw new Error(error.code === '23505' ? 'Ese RUT ya está vinculado a otra cuenta' : error.message);
+    $('#rutIn').value = ''; toast('RUT vinculado: ya puedes entrar con tu RUT'); rutCard();
+  });
+  $('#rutDel').onclick = () => guard(async () => { if (!confirm('¿Quitar el RUT vinculado? Tendrás que entrar con tu correo.')) return; const { error } = await DB.sb.from('login_rut').delete().eq('rut', actual.rut); if (error) throw error; toast('RUT desvinculado'); rutCard(); });
+}
 routes.config = async () => {
   const firma = await DB.fileUrl(DB.cfg('firma')), logo = await logoUrl();
   const f = k => esc(DB.cfg(k) || '');
@@ -1796,6 +1813,9 @@ routes.config = async () => {
       <div class="card"><h2>Firma</h2><p class="muted">Imagen de tu firma (PNG con fondo transparente o blanco). Se inserta en todas las fichas.</p>
         ${firma ? `<img src="${firma}" style="max-height:80px;border:1px dashed var(--line2);padding:6px;border-radius:8px;background:#fff">` : '<p class="muted"><i>Sin firma cargada</i></p>'}
         <div class="toolbar" style="margin-top:10px"><input type="file" id="fFirma" accept="image/*"><button class="btn" id="upFirma">Subir firma</button></div></div>
+      ${DB.mode === 'supabase' ? `<div class="card" style="margin-top:16px"><h2>Iniciar sesión con RUT</h2><p class="muted">Vincula tu RUT a tu cuenta (${esc(DB.user && DB.user.email || '')}) para entrar con RUT y tu misma contraseña.</p>
+        <div id="rutInfo" class="muted" style="margin-bottom:8px">Cargando…</div>
+        <div class="toolbar"><input id="rutIn" placeholder="12.345.678-9"><button class="btn" id="rutSave">Vincular RUT</button><button class="btn" id="rutDel" style="display:none">Quitar</button></div></div>` : ''}
       <div class="card" style="margin-top:16px"><h2>Logo de la ficha</h2><p class="muted">Logo que va arriba a la derecha de la ficha.</p>
         <img src="${logo}" style="max-height:60px">${DB.cfg('logo') ? '' : '<p class="muted" style="font-size:12px"><i>Logo predeterminado (el de tus fichas originales). Sube otro solo si quieres cambiarlo.</i></p>'}
         <div class="toolbar" style="margin-top:10px"><input type="file" id="fLogo" accept="image/*"><button class="btn" id="upLogo">Subir logo</button></div></div>
@@ -1810,6 +1830,7 @@ routes.config = async () => {
     <div class="toolbar"><button class="btn" id="bk">Descargar respaldo (JSON)</button>
     ${DB.mode === 'local' ? '<label class="btn">Restaurar respaldo<input type="file" id="rs" accept=".json" hidden></label><button class="btn danger" id="reset">Volver a los datos iniciales</button>' : ''}</div></div>`;
   $('#saveC').onclick = () => guard(async () => { const fd = new FormData($('#fc')); for (const [k, v] of fd.entries()) await DB.setCfg(k, v); toast('Configuración guardada'); });
+  rutCard();
   const upImg = (inp, key) => guard(async () => { const file = $(inp).files[0]; if (!file) return toast('Elige una imagen', 'error'); const old = DB.cfg(key); const p = await DB.uploadFile(file, 'config'); await DB.setCfg(key, p); if (old) await DB.removeFile(old); toast('Imagen guardada'); routes.config(); });
   $('#upFirma').onclick = () => upImg('#fFirma', 'firma'); $('#upLogo').onclick = () => upImg('#fLogo', 'logo');
   $('#saveLug').onclick = () => guard(async () => { for (const i of $$('[data-lug]')) await DB.update('lugares', i.dataset.lug, { nombre: i.value.trim() || null }); toast('Lugares guardados'); });
@@ -1847,10 +1868,11 @@ async function start() {
     $('#modeBadge').textContent = DB.mode === 'local' ? '● Modo local (prueba)' : '● Conectado a Supabase';
     if (DB.mode === 'supabase' && !DB.user) {
       $('#login').classList.remove('hidden');
+      const ui = $('#loginForm [name=email]'); ui.onblur = () => { if (ui.value && !ui.value.includes('@')) ui.value = fmtRut(ui.value); };
       $('#loginForm').onsubmit = async ev => {
         ev.preventDefault(); $('#loginErr').textContent = '';
         try { const fd = new FormData(ev.target); await DB.login(fd.get('email'), fd.get('password')); $('#login').classList.add('hidden'); await boot(); }
-        catch (e) { $('#loginErr').textContent = 'Correo o contraseña incorrectos'; }
+        catch (e) { $('#loginErr').textContent = e.code === 'rut' ? 'El RUT no es válido (revisa el dígito verificador)' : e.code === 'rut_nv' ? 'Ese RUT no está vinculado: entra con tu correo y vincúlalo en Configuración' : 'RUT/correo o contraseña incorrectos'; }
       };
       return;
     }

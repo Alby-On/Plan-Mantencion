@@ -188,3 +188,20 @@ create index if not exists movimientos_fecha_idx on movimientos(fecha_egreso);
 alter table movimientos enable row level security;
 drop policy if exists "auth_all_movimientos" on movimientos;
 create policy "auth_all_movimientos" on movimientos for all to authenticated using (true) with check (true);
+
+-- Inicio de sesión con RUT: RUT normalizado → correo de la cuenta
+create table if not exists login_rut (
+  rut      text primary key,
+  email    text not null,
+  user_id  uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  creado   timestamptz default now()
+);
+alter table login_rut enable row level security;
+drop policy if exists "login_rut_propio" on login_rut;
+create policy "login_rut_propio" on login_rut for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+create or replace function public.email_por_rut(p_rut text) returns text
+language sql security definer set search_path = public stable as $$
+  select email from login_rut where rut = upper(regexp_replace(coalesce(p_rut,''), '[^0-9kK]', '', 'g')) limit 1
+$$;
+revoke all on function public.email_por_rut(text) from public;
+grant execute on function public.email_por_rut(text) to anon, authenticated;

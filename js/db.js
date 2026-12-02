@@ -2,6 +2,14 @@
 // Capa de datos: Supabase (si está configurado) o modo local
 // Todas las tablas se cargan en memoria (DB.t.<tabla>) al iniciar.
 // =====================================================================
+// RUT chileno: deja solo dígitos y K, valida dígito verificador (módulo 11)
+const normRut = r => String(r || '').toUpperCase().replace(/[^0-9K]/g, '');
+function rutValido(r) {
+  if (!/^\d{7,8}[0-9K]$/.test(r)) return false;
+  let s = 0, m = 2; for (let i = r.length - 2; i >= 0; i--) { s += +r[i] * m; m = m === 7 ? 2 : m + 1; }
+  const dv = 11 - (s % 11); return r.slice(-1) === (dv === 11 ? '0' : dv === 10 ? 'K' : String(dv));
+}
+const fmtRut = r => { r = normRut(r); return r.length < 2 ? r : r.slice(0, -1).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + '-' + r.slice(-1); };
 const TABLES = ['lugares', 'activos', 'equipos', 'mantenciones', 'archivos', 'config', 'traslados', 'bajas', 'movimientos'];
 const PK = { lugares: 'codigo', config: 'clave' };
 const LS_KEY = 'planMantencion.v2';
@@ -23,7 +31,16 @@ const DB = {
     }
   },
 
-  async login(email, password) {
+  async login(usuario, password) {
+    let email = String(usuario || '').trim();
+    if (!email.includes('@')) {                      // RUT → correo vinculado
+      const rut = normRut(email);
+      if (!rutValido(rut)) { const e = new Error('RUT inválido'); e.code = 'rut'; throw e; }
+      const { data, error } = await this.sb.rpc('email_por_rut', { p_rut: rut });
+      if (error) throw error;
+      if (!data) { const e = new Error('RUT no vinculado'); e.code = 'rut_nv'; throw e; }
+      email = data;
+    }
     const { data, error } = await this.sb.auth.signInWithPassword({ email, password });
     if (error) throw error;
     this.user = data.user;
