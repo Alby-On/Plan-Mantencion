@@ -915,7 +915,7 @@ function fichaDocx(D, e, firma, logo) {
                     : new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ ...F, text: DB.cfg('institucion') || 'INACAP', bold: true, size: 26 })] });
   const fH = firma ? Math.round(Math.min(85, 190 * firma.h / firma.w)) : 0;
   const fC = (children, top) => new TableCell({ children, borders: { ...noBorders, ...(top ? { top: B } : {}) }, margins: { top: top ? 40 : 0, bottom: 0, left: 0, right: 0 } });
-  const firmaP = [new Table({ width: { size: 3800, type: WidthType.DXA }, columnWidths: [3800], layout: TableLayoutType.FIXED, borders: { top: NB, bottom: NB, left: NB, right: NB, insideHorizontal: NB, insideVertical: NB }, rows: [
+  const firmaP = [new Table({ width: { size: 3800, type: WidthType.DXA }, columnWidths: [3800], layout: TableLayoutType.FIXED, alignment: AlignmentType.CENTER, borders: { top: NB, bottom: NB, left: NB, right: NB, insideHorizontal: NB, insideVertical: NB }, rows: [
     new TableRow({ children: [fC([new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 60 }, children: firma ? [new ImageRun({ data: firma.data, transformation: { width: Math.round(fH * firma.w / firma.h), height: fH } })] : [new TextRun({ ...F, text: ' ', size: 60 })] })])] }),
     new TableRow({ children: [fC([new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ ...F, text: DB.cfg('responsable') || '', bold: true })] })], true)] }),
     new TableRow({ children: [fC([new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ ...F, text: 'Nombre – Firma Colaborador' })] })])] })] })];
