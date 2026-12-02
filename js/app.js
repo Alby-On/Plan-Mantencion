@@ -460,7 +460,6 @@ routes.equipo = id => {
       <dt>Código inventario</dt><dd class="mono">${esc(e.codigo_inventario || '—')}</dd>
       <dt>Código proyecto</dt><dd class="mono">${esc(e.codigo_proyecto || '—')}</dd>
       <dt>${esc(DB.cfg('etiqueta_fecha') || 'Fecha de llegada')}</dt><dd>${fmtD(e.fecha_llegada)}</dd>
-      <dt>Mantención desde recepción</dt><dd>${(() => { const v = vigRecepcion(e); return v ? `${fmtD(v.desde)} al ${fmtD(v.hasta)} · ${v.vigente ? `<span class="chip st-aldia">Vigente · ${v.dias} días</span>` : '<span class="chip st-vencida">Vencida</span> <span class="muted">se recomienda mantención con el proveedor</span>'}` : '<span class="muted">Sin fecha de recepción</span>'; })()}</dd>
       <dt>Lugar</dt><dd>${esc(lugarNombre(e.lugar))}</dd>
       <dt>Áreas de entrega</dt><dd>${(e.areas || []).length ? (e.areas || []).map(a => `<span class="tag area-${a}">${esc(AREAS[a] || a)}</span>`).join(' ') : '<span class="muted">Sin área asignada</span>'}</dd>
       <dt>Estado</dt><dd>${esc(e.estado || '—')}</dd>
@@ -923,10 +922,8 @@ function fichaDocx(D, e, firma, logo) {
     tbl([new TableRow({ children: [cell('MARCA', { bold: true }), cell(e.marca || ''), cell('MODELO', { bold: true }), cell(e.modelo || '')] }),
       new TableRow({ children: [cell('UBICACIÓN', { bold: true }), cell(e.lugar || ''), cell('SERIE', { bold: true }), cell(e.serie || '')] })], C4),
     gap(),
-    tbl([new TableRow({ children: [cell('CODIGO INVENTARIO', { bold: true }), cell(e.codigo_inventario || ''), cell('CODIGO PROYECTO', { bold: true }), cell(e.codigo_proyecto || '')] }),
+    tbl([new TableRow({ children: [cell('CODIGO INVENTARIO', { bold: true }), new TableCell({ children: [...paras(e.codigo_inventario || ''), ...(vigTexto(e) ? [new Paragraph({ children: [new TextRun({ ...F, text: vigTexto(e), size: 13, italics: true })] })] : [])], borders, verticalAlign: VerticalAlign.CENTER, margins: { top: 50, bottom: 50, left: 90, right: 90 } }), cell('CODIGO PROYECTO', { bold: true }), cell(e.codigo_proyecto || '')] }),
       new TableRow({ children: [cell('PERIODO CALIBRACIÓN', { bold: true }), cell(e.calibracion ? (a.frecuencia_calib || 'Anual').toUpperCase() : 'NO APLICA'), cell('', { nob: true }), cell('', { nob: true })] })], C4),
-    gap(),
-    (() => { const v = vigRecepcion(e); return tbl([new TableRow({ children: [cell('MANTENCIÓN VIGENTE DESDE RECEPCIÓN', { bold: true }), cell(v ? `${fecha(v.desde)} al ${fecha(v.hasta)} (${v.meses} meses)` : 'SIN FECHA DE RECEPCIÓN'), cell('ESTADO', { bold: true }), cell(v ? v.estado : '', { bold: !!(v && !v.vigente) })] })], C4); })(),
     gap(),
     tbl(hist, C6),
     gap(), gap(),
@@ -1637,6 +1634,11 @@ function vigRecepcion(e) {
   return { desde, hasta, dias, vigente, meses,
     estado: vigente ? `VIGENTE (${dias} día${dias === 1 ? '' : 's'} restantes)` : 'VENCIDA – SE RECOMIENDA MANTENCIÓN CON EL PROVEEDOR' };
 }
+function vigTexto(e) {
+  const v = vigRecepcion(e); if (!v) return '';
+  const f = iso => fmtD(iso).replace(/-/g, '/');
+  return v.vigente ? `Mantención vigente hasta ${f(v.hasta)} (1 año desde recepción ${f(v.desde)}).` : `Mantención desde recepción vencida el ${f(v.hasta)}: se recomienda mantención con el proveedor.`;
+}
 function fichaHTML(e, firma, logo) {
   const a = IX.activo[e.activo_id] || {};
   const ms = mantDeEquipo(e).sort((x, y) => x.fecha.localeCompare(y.fecha));
@@ -1650,9 +1652,8 @@ function fichaHTML(e, firma, logo) {
       <tr><td class="k">${esc((DB.cfg('etiqueta_fecha') || 'FECHA SOLICITUD MANTENIMIENTO').toUpperCase())}</td><td>${e.fecha_llegada ? fmtD(e.fecha_llegada).replace(/-/g, '/') : ''}</td></tr></table>
     <table><tr><td class="k" style="width:18%">MARCA</td><td style="width:32%">${esc(e.marca || '')}</td><td class="k" style="width:18%">MODELO</td><td>${esc(e.modelo || '')}</td></tr>
       <tr><td class="k">UBICACIÓN</td><td>${esc((e.lugar || ''))}</td><td class="k">SERIE</td><td>${esc(e.serie || '')}</td></tr></table>
-    <table><tr><td class="k" style="width:18%">CODIGO INVENTARIO</td><td style="width:32%">${esc(e.codigo_inventario || '')}</td><td class="k" style="width:18%">CODIGO PROYECTO</td><td>${esc(e.codigo_proyecto || '')}</td></tr>
+    <table><tr><td class="k" style="width:18%">CODIGO INVENTARIO</td><td style="width:32%">${esc(e.codigo_inventario || '')}${vigTexto(e) ? `<div style="font-size:7.5pt;font-style:italic;margin-top:1mm">${esc(vigTexto(e))}</div>` : ''}</td><td class="k" style="width:18%">CODIGO PROYECTO</td><td>${esc(e.codigo_proyecto || '')}</td></tr>
       <tr><td class="k">PERIODO CALIBRACIÓN</td><td>${e.calibracion ? esc((a.frecuencia_calib || 'Anual').toUpperCase()) : 'NO APLICA'}</td><td style="border:0"></td><td style="border:0"></td></tr></table>
-    ${(() => { const v = vigRecepcion(e); return `<table><tr><td class="k" style="width:18%">MANTENCIÓN VIGENTE DESDE RECEPCIÓN</td><td style="width:32%">${v ? `${fmtD(v.desde).replace(/-/g, '/')} al ${fmtD(v.hasta).replace(/-/g, '/')} (${v.meses} meses)` : 'SIN FECHA DE RECEPCIÓN'}</td><td class="k" style="width:18%">ESTADO</td><td${v && !v.vigente ? ' style="font-weight:600"' : ''}>${v ? v.estado : ''}</td></tr></table>`; })()}
     <table class="hist"><thead><tr><th colspan="6" style="height:5mm"></th></tr>
       <tr><th colspan="2">FECHA DE REALIZACIÓN<br>(DIA/MES/AÑO)</th><th rowspan="2">DESCRIPCION DE LA ACTIVIDAD</th><th rowspan="2">NOMBRE EMPRESA</th><th rowspan="2">ORDEN DE COMPRA</th><th rowspan="2">COSTO</th></tr>
       <tr><th style="width:13%">MANTENIMIENTO PREVENTIVO</th><th style="width:13%">MANTENIMIENTO CORRECTIVO</th></tr></thead><tbody>
