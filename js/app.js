@@ -913,7 +913,12 @@ function fichaDocx(D, e, firma, logo) {
   ];
   const head = logo ? new Paragraph({ alignment: AlignmentType.RIGHT, children: [new ImageRun({ data: logo.data, transformation: { width: Math.round(60 * logo.w / logo.h), height: 60 } })] })
                     : new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ ...F, text: DB.cfg('institucion') || 'INACAP', bold: true, size: 26 })] });
-  const firmaP = firma ? [new Paragraph({ children: [new ImageRun({ data: firma.data, transformation: { width: Math.round(80 * firma.w / firma.h), height: 80 } })] })] : [gap(), gap()];
+  const fH = firma ? Math.round(Math.min(85, 190 * firma.h / firma.w)) : 0;
+  const fC = (children, top) => new TableCell({ children, borders: { ...noBorders, ...(top ? { top: B } : {}) }, margins: { top: top ? 40 : 0, bottom: 0, left: 0, right: 0 } });
+  const firmaP = [new Table({ width: { size: 3800, type: WidthType.DXA }, columnWidths: [3800], layout: TableLayoutType.FIXED, borders: { top: NB, bottom: NB, left: NB, right: NB, insideHorizontal: NB, insideVertical: NB }, rows: [
+    new TableRow({ children: [fC([new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 60 }, children: firma ? [new ImageRun({ data: firma.data, transformation: { width: Math.round(fH * firma.w / firma.h), height: fH } })] : [new TextRun({ ...F, text: ' ', size: 60 })] })])] }),
+    new TableRow({ children: [fC([new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ ...F, text: DB.cfg('responsable') || '', bold: true })] })], true)] }),
+    new TableRow({ children: [fC([new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ ...F, text: 'Nombre – Firma Colaborador' })] })])] })] })];
   return new Document({ sections: [{ properties: { page: { margin: { top: 1300, bottom: 800, left: 800, right: 800, header: 450 } } }, headers: { default: new Header({ children: [head] }) }, children: [
     tbl([new TableRow({ children: [cell('FICHA DE REGISTRO DE MANTENIMIENTO DE EQUIPO', { bold: true, shade: true, span: 2, align: AlignmentType.CENTER })] }),
       ...[['NOMBRE DEL EQUIPO', (a.nombre || '').toUpperCase()], ['TIPO DE EQUIPO', 'ACTIVO'], ['AREA', DB.cfg('area') || ''], [(DB.cfg('etiqueta_fecha') || 'FECHA SOLICITUD MANTENIMIENTO').toUpperCase(), fecha(e.fecha_llegada)]]
@@ -928,10 +933,7 @@ function fichaDocx(D, e, firma, logo) {
     ...(vigTexto(e) ? [tbl([new TableRow({ children: [cell('MANTENCIÓN DESDE RECEPCIÓN', { bold: true }), cell(vigTexto(e))] })], C2), gap()] : []),
     tbl(hist, C6),
     gap(), gap(),
-    ...firmaP,
-    new Paragraph({ children: [new TextRun({ ...F, text: '___________________________' })] }),
-    new Paragraph({ children: [new TextRun({ ...F, text: DB.cfg('responsable') || '', bold: true })] }),
-    new Paragraph({ children: [new TextRun({ ...F, text: 'Nombre – Firma Colaborador' })] })
+    ...firmaP
   ] }] });
 }
 // Exporta fichas Word en ZIP: Área/Sala/Activo/ficha.docx. Un equipo con varias áreas va en cada una.
@@ -1665,7 +1667,7 @@ function fichaHTML(e, firma, logo) {
       ${ms.length < 6 ? Array.from({ length: 6 - ms.length }, () => '<tr><td style="height:7mm"></td><td></td><td></td><td></td><td></td><td></td></tr>').join('') : ''}
     </tbody></table>
     <div class="firma">${firma ? `<img src="${firma}" alt="Firma">` : '<div style="height:18mm"></div>'}
-      <div class="line">${esc(DB.cfg('responsable') || '')}</div><div>Nombre – Firma Colaborador</div></div>
+      <div class="line nm">${esc(DB.cfg('responsable') || '')}</div><div class="cap">Nombre – Firma Colaborador</div></div>
   </div>`;
 }
 function informePlan() {
