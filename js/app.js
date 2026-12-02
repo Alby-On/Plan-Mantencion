@@ -1637,6 +1637,7 @@ function vigRecepcion(e) {
 }
 function vigTexto(e) {
   const v = vigRecepcion(e); if (!v) return '';
+  if (!v.vigente && v.dias < -365) return ''; // vencida hace más de 1 año: no se muestra
   const f = iso => fmtD(iso).replace(/-/g, '/');
   return v.vigente ? `Mantención vigente hasta ${f(v.hasta)} (1 año desde recepción ${f(v.desde)}).` : `Mantención desde recepción vencida el ${f(v.hasta)}: se recomienda mantención con el proveedor.`;
 }
