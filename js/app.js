@@ -922,9 +922,10 @@ function fichaDocx(D, e, firma, logo) {
     tbl([new TableRow({ children: [cell('MARCA', { bold: true }), cell(e.marca || ''), cell('MODELO', { bold: true }), cell(e.modelo || '')] }),
       new TableRow({ children: [cell('UBICACIÓN', { bold: true }), cell(e.lugar || ''), cell('SERIE', { bold: true }), cell(e.serie || '')] })], C4),
     gap(),
-    tbl([new TableRow({ children: [cell('CODIGO INVENTARIO', { bold: true }), new TableCell({ children: [...paras(e.codigo_inventario || ''), ...(vigTexto(e) ? [new Paragraph({ children: [new TextRun({ ...F, text: vigTexto(e), size: 13, italics: true })] })] : [])], borders, verticalAlign: VerticalAlign.CENTER, margins: { top: 50, bottom: 50, left: 90, right: 90 } }), cell('CODIGO PROYECTO', { bold: true }), cell(e.codigo_proyecto || '')] }),
+    tbl([new TableRow({ children: [cell('CODIGO INVENTARIO', { bold: true }), cell(e.codigo_inventario || ''), cell('CODIGO PROYECTO', { bold: true }), cell(e.codigo_proyecto || '')] }),
       new TableRow({ children: [cell('PERIODO CALIBRACIÓN', { bold: true }), cell(e.calibracion ? (a.frecuencia_calib || 'Anual').toUpperCase() : 'NO APLICA'), cell('', { nob: true }), cell('', { nob: true })] })], C4),
     gap(),
+    ...(vigTexto(e) ? [tbl([new TableRow({ children: [cell('MANTENCIÓN DESDE RECEPCIÓN', { bold: true }), cell(vigTexto(e))] })], C2), gap()] : []),
     tbl(hist, C6),
     gap(), gap(),
     ...firmaP,
@@ -1652,8 +1653,9 @@ function fichaHTML(e, firma, logo) {
       <tr><td class="k">${esc((DB.cfg('etiqueta_fecha') || 'FECHA SOLICITUD MANTENIMIENTO').toUpperCase())}</td><td>${e.fecha_llegada ? fmtD(e.fecha_llegada).replace(/-/g, '/') : ''}</td></tr></table>
     <table><tr><td class="k" style="width:18%">MARCA</td><td style="width:32%">${esc(e.marca || '')}</td><td class="k" style="width:18%">MODELO</td><td>${esc(e.modelo || '')}</td></tr>
       <tr><td class="k">UBICACIÓN</td><td>${esc((e.lugar || ''))}</td><td class="k">SERIE</td><td>${esc(e.serie || '')}</td></tr></table>
-    <table><tr><td class="k" style="width:18%">CODIGO INVENTARIO</td><td style="width:32%">${esc(e.codigo_inventario || '')}${vigTexto(e) ? `<div style="font-size:7.5pt;font-style:italic;margin-top:1mm">${esc(vigTexto(e))}</div>` : ''}</td><td class="k" style="width:18%">CODIGO PROYECTO</td><td>${esc(e.codigo_proyecto || '')}</td></tr>
+    <table><tr><td class="k" style="width:18%">CODIGO INVENTARIO</td><td style="width:32%">${esc(e.codigo_inventario || '')}</td><td class="k" style="width:18%">CODIGO PROYECTO</td><td>${esc(e.codigo_proyecto || '')}</td></tr>
       <tr><td class="k">PERIODO CALIBRACIÓN</td><td>${e.calibracion ? esc((a.frecuencia_calib || 'Anual').toUpperCase()) : 'NO APLICA'}</td><td style="border:0"></td><td style="border:0"></td></tr></table>
+    ${vigTexto(e) ? `<table><tr><td class="k" style="width:30%">MANTENCIÓN DESDE RECEPCIÓN</td><td>${esc(vigTexto(e))}</td></tr></table>` : ''}
     <table class="hist"><thead><tr><th colspan="6" style="height:5mm"></th></tr>
       <tr><th colspan="2">FECHA DE REALIZACIÓN<br>(DIA/MES/AÑO)</th><th rowspan="2">DESCRIPCION DE LA ACTIVIDAD</th><th rowspan="2">NOMBRE EMPRESA</th><th rowspan="2">ORDEN DE COMPRA</th><th rowspan="2">COSTO</th></tr>
       <tr><th style="width:13%">MANTENIMIENTO PREVENTIVO</th><th style="width:13%">MANTENIMIENTO CORRECTIVO</th></tr></thead><tbody>
