@@ -1602,12 +1602,12 @@ routes.novedades = () => {
   const N = DB.t.novedades || [];
   const anios = [...new Set(N.map(n => n.fecha.slice(0, 4)))].sort().reverse();
   view().innerHTML = `
-  <div class="head"><div><h1 class="title">Informes de novedades</h1><p class="sub">Problemas detectados en laboratorios y talleres, en el formato institucional "Informe de Novedades", con sus respaldos (informe firmado, fotos, correo).</p></div>
-  <div class="toolbar" style="margin:0"><button class="btn" id="nvImp">Importar respaldos (carpeta)…</button><button class="btn primary" id="nvNew">+ Registrar novedad</button></div></div>
+  <div class="head"><div><h1 class="title">Informes de novedades</h1><p class="sub">Problemas detectados en laboratorios y talleres. Cada novedad se puede descargar en el formato institucional "Informe de Novedades" para imprimir y firmar.</p></div>
+  <div class="toolbar" style="margin:0"><button class="btn primary" id="nvNew">+ Registrar novedad</button></div></div>
   <div class="kpis" style="margin-bottom:16px">
     <div class="kpi"><div class="n">${N.filter(n => n.estado !== 'Resuelto').length}</div><div class="l">Pendientes (no resueltas)</div></div>
     <div class="kpi"><div class="n">${N.filter(n => n.fecha.startsWith(todayISO().slice(0, 4))).length}</div><div class="l">Novedades ${todayISO().slice(0, 4)}</div></div>
-    <div class="kpi"><div class="n">${N.filter(n => (n.archivos || []).length).length}</div><div class="l">Con respaldo adjunto</div></div>
+    <div class="kpi"><div class="n">${N.filter(n => n.estado === 'Resuelto').length}</div><div class="l">Resueltas</div></div>
     <div class="kpi"><div class="n">${N.length}</div><div class="l">Total</div></div></div>
   <div class="toolbar"><input type="search" id="nq" placeholder="Laboratorio, docente, problema…" value="${esc(nvSt.q)}">
     <select id="nl">${opts([...new Set(N.map(n => n.lugar).filter(Boolean))].sort(), nvSt.lugar, 'Todos los lugares')}</select>
@@ -1615,7 +1615,6 @@ routes.novedades = () => {
     <select id="na">${opts(anios, nvSt.anio, 'Todos los años')}</select></div>
   <div id="nvTbl"></div>`;
   $('#nvNew').onclick = () => novForm();
-  $('#nvImp').onclick = importarRespNov;
   const bind = (id, k) => $(id).oninput = ev => { nvSt[k] = ev.target.value; drawNov(); };
   bind('#nq', 'q'); bind('#nl', 'lugar'); bind('#ne', 'estado'); bind('#na', 'anio');
   drawNov();
@@ -1656,7 +1655,7 @@ function novForm(n) {
     <label>Estado<select name="estado">${opts(ESTADOS_NOV, n.estado || 'Abierto')}</select></label>
     <label>Fecha de resolución<input type="date" name="fecha_resolucion" value="${esc(n.fecha_resolucion || '')}"></label>
     <label class="full">Solución / respuesta<input name="resolucion" value="${esc(n.resolucion || '')}"></label>
-    <div class="full" style="grid-column:1/-1"><label style="margin-bottom:4px">Respaldos (informe firmado escaneado, fotos, correo .msg)</label>
+    <div class="full" style="grid-column:1/-1"><label style="margin-bottom:4px">Respaldos (opcional)</label>
       <div id="nfArch" class="muted" style="font-size:12.5px;margin-bottom:6px"></div><input type="file" name="files" multiple accept=".pdf,image/*,.msg,.eml"></div>
   </form>
   <div class="form-actions">${nuevo ? '' : '<button class="btn danger" id="del" style="margin-right:auto">Eliminar</button>'}<button class="btn" data-close>Cancelar</button><button class="btn" id="okDoc">Guardar y descargar formato</button><button class="btn primary" id="ok">Guardar</button></div>`, card => {
@@ -1716,9 +1715,20 @@ function importarRespNov() {
   });
   inp.click();
 }
+// Informe de novedades del período en Excel: fecha, laboratorio, qué se trató y estado
 async function exportNovedadesGeneral(desde, hasta) {
   const lista = (DB.t.novedades || []).filter(n => enRango(n.fecha, desde, hasta)).sort((a, b) => a.fecha.localeCompare(b.fecha) || a.id - b.id);
-  return { lista, blob: await docxNovedades(lista) };
+  const X = await xlsx(), wb = X.utils.book_new();
+  const filas = lista.map(n => ({
+    'Fecha': dCell(n.fecha), 'Laboratorio': n.lugar || '',
+    'Problema': (n.tipos || []).map(k => { const t = (TIPOS_NOV.find(x => x[0] === k) || [, k])[1]; const o = (n.obs || {})[k]; return o ? `${t}: ${o}` : t; }).join('\n'),
+    'Descripción': n.descripcion || '', 'Estado': n.estado || 'Abierto' }));
+  const ws = sheet(X, filas.length ? filas : [{ 'Fecha': '', 'Laboratorio': '', 'Problema': 'Sin novedades registradas en el período', 'Descripción': '', 'Estado': '' }], [12, 14, 42, 60, 13]);
+  Object.keys(ws).filter(k => /^A\d+$/.test(k) && k !== 'A1').forEach(k => { ws[k].z = 'dd-mm-yyyy'; });
+  ws['!autofilter'] = { ref: ws['!ref'] };
+  X.utils.book_append_sheet(wb, ws, 'Novedades');
+  const out = X.write(wb, { type: 'array', bookType: 'xlsx', cellDates: true });
+  return { lista, blob: new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }) };
 }
 
 // =====================================================================
@@ -1744,11 +1754,6 @@ async function exportEntrega(desde, hasta, areasSel, boxSel = '#zipProg') {
   const zip = new JSZip(), raiz = `Entrega_${desde}_al_${hasta}`;
   paso(2, 'Informe de novedades…');
   const { lista: novs, blob: informe } = await exportNovedadesGeneral(desde, hasta);
-  const resp = [];
-  for (const n of novs) for (const f of n.archivos || []) resp.push([n, f]);
-  const urls = resp.length ? await DB.fileUrls(resp.map(r => r[1].path)) : {};
-  const respBlobs = [];
-  for (const [n, f] of resp) { const u = urls[f.path]; if (!u) continue; const b = await fetch(u).then(r => r.ok ? r.blob() : null).catch(() => null); if (b) respBlobs.push([`${n.fecha} ${limpiaNom(n.lugar || '')} - ${limpiaNom(f.nombre)}`, b]); }
   paso(5, 'Egresos e ingresos…');
   const egr = await exportEgresos('', true, desde, hasta);
   const total = areasSel.reduce((n, ar) => n + eqVivos().filter(e => tieneArea(e, ar)).length, 0);
@@ -1758,8 +1763,7 @@ async function exportEntrega(desde, hasta, areasSel, boxSel = '#zipProg') {
     paso(5 + 90 * hechas / Math.max(total, 1), `${nomA}: plan e inventario…`);
     zip.file(`${dir}/Plan de Mantención - ${limpiaNom(nomA)}.xlsx`, await exportPlan(ar, true));
     zip.file(`${dir}/Inventario - ${limpiaNom(nomA)}.xlsx`, await exportInventario(ar, true));
-    zip.file(`${dir}/Informe de Novedades (general).docx`, informe);
-    respBlobs.forEach(([nm, b]) => zip.file(`${dir}/Respaldos Informe de Novedades/${nm}`, b));
+    zip.file(`${dir}/Informe de Novedades (general).xlsx`, informe);
     if (egr) zip.file(`${dir}/Egresos e Ingresos (general).xlsx`, egr);
     const eqs = eqVivos().filter(e => tieneArea(e, ar)).sort((x, y) => nombreFicha(x).localeCompare(nombreFicha(y), 'es', { numeric: true }));
     const usados = {};
@@ -1784,10 +1788,10 @@ async function exportEntrega(desde, hasta, areasSel, boxSel = '#zipProg') {
 routes.fichas = () => {
   view().innerHTML = `<h1 class="title">Exportar e informes</h1><p class="sub">Todas las exportaciones del sistema están aquí: fichas Word/PDF, plan, inventario, calibraciones, traslados e historial. Lo que se abre en formato de impresión se guarda con "Imprimir" → "Guardar como PDF".</p>
   <div class="card" style="margin-bottom:16px;border-color:#9fb7e8"><h2>Entrega semestral</h2>
-    <p class="muted">Genera un ZIP con una carpeta por área. Cada carpeta lleva: Plan de mantención del área, Inventario del área, Informe de novedades (general, formato institucional, con sus respaldos), Egresos e ingresos (general) y la carpeta <b>Fichas</b> con un Word por equipo, nombrado "Nombre del equipo - código". Un equipo de varias áreas va en cada una.</p>
+    <p class="muted">Genera un ZIP con una carpeta por área. Cada carpeta lleva: Plan de mantención del área, Inventario del área, Informe de novedades (general, Excel con fecha, laboratorio, problema y estado), Egresos e ingresos (general) y la carpeta <b>Fichas</b> con un Word por equipo, nombrado "Nombre del equipo - código". Un equipo de varias áreas va en cada una.</p>
     <div class="toolbar"><label class="muted">Período desde <input type="date" id="enD" value="${semestreActual().desde}"></label><label class="muted">hasta <input type="date" id="enH" value="${semestreActual().hasta}"></label>
       ${Object.entries(AREAS).map(([k, v]) => `<label class="muted"><input type="checkbox" class="enA" value="${k}" checked> ${esc(v)}</label>`).join('')}</div>
-    <div class="toolbar"><button class="btn dark" id="enGo">Generar entrega (ZIP)</button><button class="btn" id="enInf">Solo informe de novedades (Word)</button>
+    <div class="toolbar"><button class="btn dark" id="enGo">Generar entrega (ZIP)</button><button class="btn" id="enInf">Solo informe de novedades (Excel)</button>
       <select id="selArea">${areaOpts('', 'Ver fichas de un área…')}</select><button class="btn" id="aPrint">Ver / imprimir fichas del área (PDF)</button></div>
     <div id="zipProg"></div>
   </div>
@@ -1827,7 +1831,7 @@ routes.fichas = () => {
   $('#enInf').onclick = () => guard(async () => {
     const d = $('#enD').value, h = $('#enH').value; if (d > h) return toast('La fecha "desde" es posterior a "hasta"', 'error');
     const { lista, blob } = await exportNovedadesGeneral(d, h);
-    bajar(blob, `Informe_de_Novedades_${d}_al_${h}.docx`); toast(`Informe de novedades: ${lista.length} novedad(es)`);
+    bajar(blob, `Informe_de_Novedades_${d}_al_${h}.xlsx`); toast(`Informe de novedades: ${lista.length} novedad(es)`);
   });
   $('#enGo').onclick = () => guard(() => exportEntrega($('#enD').value, $('#enH').value, $$('.enA:checked').map(c => c.value)));
 };
