@@ -1521,13 +1521,26 @@ function ingresoForm(m) {
     });
   });
 }
+// Separa el texto de equipos de un egreso en ítems (uno por fila). Si viene copiado de una guía, los ítems terminan en "1 0 0".
+function itemsMov(t) {
+  const ls = String(t || '').split('\n').map(x => x.trim()).filter(Boolean), qty = /^\d+ \d+ \d+$/;
+  if (!ls.some(l => qty.test(l) || / \d+ \d+ \d+$/.test(l))) return ls.length ? ls : [''];
+  const out = []; let cur = [];
+  for (const l of ls) {
+    if (qty.test(l)) { if (cur.length) out.push(cur.join(' ')); cur = []; continue; }
+    const m = l.match(/^(.*?) \d+ \d+ \d+$/);
+    if (m) { cur.push(m[1]); out.push(cur.join(' ')); cur = []; } else cur.push(l);
+  }
+  if (cur.length) out.push(cur.join(' '));
+  return out;
+}
 async function exportEgresos(anio, asBlob, desde, hasta) {
   const rows = [...(DB.t.movimientos || [])].filter(m => (!anio || m.fecha_egreso.startsWith(anio)) && (!desde || m.fecha_egreso >= desde || !m.fecha_ingreso || m.fecha_ingreso >= desde) && (!hasta || m.fecha_egreso <= hasta)).sort((x, y) => x.fecha_egreso.localeCompare(y.fecha_egreso) || x.id - y.id);
   if (!rows.length) { if (asBlob) return null; return toast('No hay registros para exportar', 'error'); }
-  const cols = ['A', 'B', 'C', 'D', 'E'], styles = [9, 10, 7, 7, 8];
+  const cols = ['A', 'B', 'C', 'D', 'E'], styles = [2, 2, 4, 4, 2];
   let r = 5;
-  const xml = rows.map(m => { r++; return xRow(r, cols, styles, [m.equipos_texto, m.responsable, { d: m.fecha_egreso }, m.fecha_ingreso ? { d: m.fecha_ingreso } : '',
-    [m.observaciones, m.guia_numero ? `Guía de despacho N° ${m.guia_numero}` : ''].filter(Boolean).join(' · ')], 'ht="30" customHeight="1"'); }).join('');
+  const xml = rows.flatMap(m => itemsMov(m.equipos_texto).map(it => { r++; return xRow(r, cols, styles, [it, m.responsable, { d: m.fecha_egreso }, m.fecha_ingreso ? { d: m.fecha_ingreso } : '',
+    [m.observaciones, m.guia_numero ? `Guía de despacho N° ${m.guia_numero}` : ''].filter(Boolean).join(' · ')], ''); })).join('');
   const ys = [...new Set(rows.map(m => m.fecha_egreso.slice(0, 4)))].sort();
   const out = await xlsxPlantilla('plantillas/egresos.xlsx', 'xl/worksheets/sheet1.xml', xml, r, `Egresos_e_Ingresos_de_Equipos_de_Laboratorio-Taller_${ys.length > 1 ? ys[0] + '_-_' + ys[ys.length - 1] : ys[0]}.xlsx`, asBlob);
   if (asBlob) return out;
@@ -1715,20 +1728,16 @@ function importarRespNov() {
   });
   inp.click();
 }
-// Informe de novedades del período en Excel: fecha, laboratorio, qué se trató y estado
+// Consolidado de informe de novedades del período (formato institucional en Excel)
 async function exportNovedadesGeneral(desde, hasta) {
   const lista = (DB.t.novedades || []).filter(n => enRango(n.fecha, desde, hasta)).sort((a, b) => a.fecha.localeCompare(b.fecha) || a.id - b.id);
-  const X = await xlsx(), wb = X.utils.book_new();
-  const filas = lista.map(n => ({
-    'Fecha': dCell(n.fecha), 'Laboratorio': n.lugar || '',
-    'Problema': (n.tipos || []).map(k => { const t = (TIPOS_NOV.find(x => x[0] === k) || [, k])[1]; const o = (n.obs || {})[k]; return o ? `${t}: ${o}` : t; }).join('\n'),
-    'Descripción': n.descripcion || '', 'Estado': n.estado || 'Abierto' }));
-  const ws = sheet(X, filas.length ? filas : [{ 'Fecha': '', 'Laboratorio': '', 'Problema': 'Sin novedades registradas en el período', 'Descripción': '', 'Estado': '' }], [12, 14, 42, 60, 13]);
-  Object.keys(ws).filter(k => /^A\d+$/.test(k) && k !== 'A1').forEach(k => { ws[k].z = 'dd-mm-yyyy'; });
-  ws['!autofilter'] = { ref: ws['!ref'] };
-  X.utils.book_append_sheet(wb, ws, 'Novedades');
-  const out = X.write(wb, { type: 'array', bookType: 'xlsx', cellDates: true });
-  return { lista, blob: new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }) };
+  const f = iso => iso.split('-').reverse().join('-');
+  const cols = ['A', 'B', 'C', 'D', 'E'], styles = [5, 6, 7, 10, 9];
+  let r = 10;
+  const xml = lista.map(n => { r++; return xRow(r, cols, styles, [{ d: n.fecha }, n.lugar || '', n.descripcion || Object.values(n.obs || {}).join(' · '), '',
+    n.estado === 'Resuelto' ? (n.fecha_resolucion ? f(n.fecha_resolucion) : 'Resuelto') : '*'], 'ht="24.95" customHeight="1"'); }).join('');
+  const blob = await xlsxPlantilla('plantillas/novedades.xlsx', 'xl/worksheets/sheet1.xml', xml, Math.max(r, 11), '', true, { PERIODO: `${f(desde)} / ${f(hasta)}` });
+  return { lista, blob };
 }
 
 // =====================================================================
@@ -1936,12 +1945,13 @@ function xCell(ref, st, v) {
 function xRow(r, cols, styles, vals, attrs) {
   return `<row r="${r}" spans="1:${cols.length}" ${attrs}>${cols.map((c, i) => xCell(c + r, typeof styles[i] === 'function' ? styles[i](vals[i]) : styles[i], vals[i])).join('')}</row>`;
 }
-async function xlsxPlantilla(url, sheetPath, rowsXml, last, nombre, asBlob) {
+async function xlsxPlantilla(url, sheetPath, rowsXml, last, nombre, asBlob, extra = {}) {
   const JSZip = await vendor('js/vendor/jszip.min.js', 'JSZip');
   const buf = await fetch(url, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('No se encontró la plantilla ' + url); return r.arrayBuffer(); });
   const zip = await JSZip.loadAsync(buf);
   const sh = await zip.file(sheetPath).async('string');
-  zip.file(sheetPath, sh.replace('{{ROWS}}', rowsXml).replace(/\{\{LAST\}\}/g, last).replace(/<f ca="1">TODAY\(\)<\/f><v>\d+<\/v>/, `<v>${xSerial(todayISO())}</v>`));
+  let shx = sh; for (const [k, v] of Object.entries(extra)) shx = shx.split(`{{${k}}}`).join(xEsc(v));
+  zip.file(sheetPath, shx.replace('{{ROWS}}', rowsXml).replace(/\{\{LAST\}\}/g, last).replace(/<f ca="1">TODAY\(\)<\/f><v>\d+<\/v>/, `<v>${xSerial(todayISO())}</v>`));
   const wb = await zip.file('xl/workbook.xml').async('string');
   zip.file('xl/workbook.xml', wb.replace(/\{\{LAST\}\}/g, last));
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
