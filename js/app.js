@@ -1521,15 +1521,16 @@ function ingresoForm(m) {
     });
   });
 }
-async function exportEgresos(anio) {
-  const rows = [...(DB.t.movimientos || [])].filter(m => !anio || m.fecha_egreso.startsWith(anio)).sort((x, y) => x.fecha_egreso.localeCompare(y.fecha_egreso) || x.id - y.id);
-  if (!rows.length) return toast('No hay registros para exportar', 'error');
+async function exportEgresos(anio, asBlob, desde, hasta) {
+  const rows = [...(DB.t.movimientos || [])].filter(m => (!anio || m.fecha_egreso.startsWith(anio)) && (!desde || m.fecha_egreso >= desde || !m.fecha_ingreso || m.fecha_ingreso >= desde) && (!hasta || m.fecha_egreso <= hasta)).sort((x, y) => x.fecha_egreso.localeCompare(y.fecha_egreso) || x.id - y.id);
+  if (!rows.length) { if (asBlob) return null; return toast('No hay registros para exportar', 'error'); }
   const cols = ['A', 'B', 'C', 'D', 'E'], styles = [9, 10, 7, 7, 8];
   let r = 5;
   const xml = rows.map(m => { r++; return xRow(r, cols, styles, [m.equipos_texto, m.responsable, { d: m.fecha_egreso }, m.fecha_ingreso ? { d: m.fecha_ingreso } : '',
     [m.observaciones, m.guia_numero ? `Guía de despacho N° ${m.guia_numero}` : ''].filter(Boolean).join(' · ')], 'ht="30" customHeight="1"'); }).join('');
   const ys = [...new Set(rows.map(m => m.fecha_egreso.slice(0, 4)))].sort();
-  await xlsxPlantilla('plantillas/egresos.xlsx', 'xl/worksheets/sheet1.xml', xml, r, `Egresos_e_Ingresos_de_Equipos_de_Laboratorio-Taller_${ys.length > 1 ? ys[0] + '_-_' + ys[ys.length - 1] : ys[0]}.xlsx`);
+  const out = await xlsxPlantilla('plantillas/egresos.xlsx', 'xl/worksheets/sheet1.xml', xml, r, `Egresos_e_Ingresos_de_Equipos_de_Laboratorio-Taller_${ys.length > 1 ? ys[0] + '_-_' + ys[ys.length - 1] : ys[0]}.xlsx`, asBlob);
+  if (asBlob) return out;
   toast(`Exportados ${rows.length} registros`);
 }
 async function zipGuias(anio) {
@@ -1551,20 +1552,133 @@ async function zipGuias(anio) {
 }
 
 // =====================================================================
+// ENTREGA SEMESTRAL: una carpeta por área con plan, inventario, informe de novedades, egresos/ingresos y fichas
+// =====================================================================
+const limpiaNom = t => String(t || '').replace(/[\\/:*?"<>|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
+function nombreFicha(e) {
+  const a = IX.activo[e.activo_id] || {};
+  const cod = String(e.codigo_inventario || '').split('\n')[0].trim();
+  return `${limpiaNom(a.nombre || e.activo_id)} - ${limpiaNom(cod || e.id)}`;
+}
+function semestreActual() { const t = todayISO(), y = t.slice(0, 4); return { desde: +t.slice(5, 7) <= 6 ? `${y}-01-01` : `${y}-07-01`, hasta: t }; }
+const enRango = (f, d, h) => f && f >= d && f <= h;
+
+async function informeNovedades(D, desde, hasta, firma, logo) {
+  const { Document, Paragraph, Table, TableRow, TableCell, TextRun, WidthType, AlignmentType, ImageRun, BorderStyle, ShadingType, TableLayoutType, Header } = D;
+  const F = { font: 'Calibri', size: 18 };
+  const B = { style: BorderStyle.SINGLE, size: 4, color: '000000' }, NB = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
+  const brd = { top: B, bottom: B, left: B, right: B };
+  const P = (t, o = {}) => new Paragraph({ alignment: o.al, spacing: { before: o.before || 0, after: o.after ?? 60 }, children: [new TextRun({ ...F, text: String(t ?? ''), bold: o.bold, size: o.size || F.size, color: o.color })] });
+  const C = (t, o = {}) => new TableCell({ children: String(t ?? '').split('\n').map(l => P(l, { bold: o.bold, al: o.al, after: 0 })), borders: brd, shading: o.head ? { type: ShadingType.CLEAR, color: 'auto', fill: 'D9D9D9' } : undefined, margins: { top: 40, bottom: 40, left: 80, right: 80 } });
+  const T = (head, rows, widths) => new Table({ width: { size: widths.reduce((x, y) => x + y, 0), type: WidthType.DXA }, columnWidths: widths, layout: TableLayoutType.FIXED,
+    rows: [new TableRow({ tableHeader: true, children: head.map(h => C(h, { bold: true, head: true, al: AlignmentType.CENTER })) }), ...rows.map(r => new TableRow({ cantSplit: true, children: r.map(c => C(c)) }))] });
+  const H = t => P(t, { bold: true, size: 22, before: 240, after: 100 });
+  const vacio = () => P('Sin novedades en el período.', { color: '666666' });
+  const nom = id => (IX.activo[(IX.equipo[id] || {}).activo_id] || {}).nombre || '';
+  const fd = iso => iso ? fmtD(iso).replace(/-/g, '/') : '';
+  const eqs = eqVivos(), M = DB.t.mantenciones.filter(m => enRango(m.fecha, desde, hasta));
+  const prev = M.filter(m => m.tipo === 'Preventiva' && !/^Revisión de recepción/.test(m.descripcion || '')), corr = M.filter(m => m.tipo === 'Correctiva'), cal = M.filter(m => m.tipo === 'Calibración');
+  const recep = DB.t.mantenciones.filter(m => m.equipo_id && enRango(m.fecha, desde, hasta) && /^Revisión de recepción/.test(m.descripcion || ''));
+  const nuevosIds = new Set([...recep.map(m => m.equipo_id), ...DB.t.equipos.filter(e => e.creado && e.creado.slice(0, 10) > '2026-11-27' && enRango(e.creado.slice(0, 10), desde, hasta)).map(e => e.id)]);
+  const nuevos = [...nuevosIds].map(id => IX.equipo[id]).filter(Boolean);
+  const bajas = (DB.t.bajas || []).filter(b => !b.revertida && enRango(b.fecha, desde, hasta));
+  const tras = (DB.t.traslados || []).filter(t => enRango(t.fecha, desde, hasta));
+  const movs = (DB.t.movimientos || []).filter(m => enRango(m.fecha_egreso, desde, hasta) || enRango(m.fecha_ingreso, desde, hasta));
+  const fuera = (DB.t.movimientos || []).filter(m => !m.fecha_ingreso);
+  const est = { aldia: 0, porvencer: 0, vencida: 0 }; DB.t.activos.forEach(a => { const c = IX.calc[a.id] || {}; if (est[c.estado] != null) est[c.estado]++; });
+  const prevEqIds = id => new Set(prev.filter(m => m.equipo_id ? tieneArea(IX.equipo[m.equipo_id] || {}, id) : tieneArea(IX.activo[m.activo_id] || {}, id)).map(m => m.id)).size;
+  const areas = Object.keys(AREAS);
+  const fH = firma ? Math.round(Math.min(85, 190 * firma.h / firma.w)) : 0;
+  const head = logo ? new Paragraph({ alignment: AlignmentType.RIGHT, children: [new ImageRun({ data: logo.data, transformation: { width: Math.round(60 * logo.w / logo.h), height: 60 } })] }) : P(DB.cfg('institucion') || 'INACAP', { bold: true, al: AlignmentType.RIGHT });
+  const fC = (children, top) => new TableCell({ children, borders: { top: top ? B : NB, bottom: NB, left: NB, right: NB }, margins: { top: top ? 40 : 0, bottom: 0, left: 0, right: 0 } });
+  const ch = [
+    P('INFORME DE NOVEDADES – EQUIPOS DE LABORATORIO / TALLER', { bold: true, size: 26, al: AlignmentType.CENTER, after: 160 }),
+    T(['Campo', 'Detalle'], [['Sede', DB.cfg('sede') || ''], ['Área', 'General (todas las áreas)'], ['Período', `${fd(desde)} al ${fd(hasta)}`], ['Fecha de emisión', fd(todayISO())], ['Responsable', DB.cfg('responsable') || '']], [2600, 7400]),
+    H('1. Resumen del período'),
+    T(['Indicador', 'General', ...areas.map(k => AREAS[k])], [
+      ['Equipos en uso', eqs.length, ...areas.map(k => eqs.filter(e => tieneArea(e, k)).length)],
+      ['Activos', DB.t.activos.length, ...areas.map(k => DB.t.activos.filter(a => tieneArea(a, k)).length)],
+      ['Mantenciones preventivas realizadas', prev.length, ...areas.map(prevEqIds)],
+      ['Mantenciones correctivas', corr.length, '', '', ''], ['Calibraciones', cal.length, '', '', ''],
+      ['Equipos ingresados', nuevos.length, ...areas.map(k => nuevos.filter(e => tieneArea(e, k)).length)],
+      ['Equipos dados de baja', bajas.length, '', '', ''], ['Traslados internos', tras.length, '', '', ''],
+      ['Egresos / ingresos de la sede', movs.length, '', '', ''], ['Equipos fuera de la sede (sin ingreso)', fuera.length, '', '', ''],
+      ['Plan al ' + fd(todayISO()) + ': al día / por vencer / vencidas', `${est.aldia} / ${est.porvencer} / ${est.vencida}`, '', '', '']
+    ].map(r => r.map(String)), [3800, 1550, 1550, 1550, 1550]),
+    H('2. Equipos ingresados'),
+    nuevos.length ? T(['ID', 'Equipo', 'Marca / modelo', 'Código', 'Lugar', 'Llegada'], nuevos.map(e => [e.id, nom(e.id), [e.marca, e.modelo].filter(Boolean).join(' '), e.codigo_inventario || '', e.lugar || '', fd(e.fecha_llegada)]), [1100, 2700, 1900, 1700, 1000, 1600]) : vacio(),
+    H('3. Equipos dados de baja'),
+    bajas.length ? T(['Fecha', 'ID', 'Equipo', 'Motivo', 'Documento'], bajas.map(b => [fd(b.fecha), b.equipo_id || '', (b.datos || {}).activo || '', b.motivo + (b.detalle ? '\n' + b.detalle : ''), b.documento || '']), [1300, 1100, 2800, 3200, 1600]) : vacio(),
+    H('4. Traslados internos'),
+    tras.length ? T(['Fecha', 'ID', 'Equipo', 'Desde → hacia', 'Tipo / motivo'], tras.map(t => [fd(t.fecha), t.equipo_id || '', nom(t.equipo_id), `${t.desde || ''} → ${t.hacia || ''}`, [t.tipo, t.motivo].filter(Boolean).join(' · ')]), [1300, 1100, 2800, 2000, 2800]) : vacio(),
+    H('5. Mantenciones correctivas'),
+    corr.length ? T(['Fecha', 'ID', 'Equipo', 'Descripción', 'Empresa'], corr.map(m => [fd(m.fecha), m.equipo_id || m.activo_id, nom(m.equipo_id) || (IX.activo[m.activo_id] || {}).nombre || '', m.descripcion || '', m.empresa || '']), [1300, 1100, 2600, 3600, 1400]) : vacio(),
+    H('6. Calibraciones'),
+    cal.length ? T(['Fecha', 'ID', 'Equipo', 'Descripción', 'Empresa'], cal.map(m => [fd(m.fecha), m.equipo_id || m.activo_id, nom(m.equipo_id) || (IX.activo[m.activo_id] || {}).nombre || '', m.descripcion || '', m.empresa || '']), [1300, 1100, 2600, 3600, 1400]) : vacio(),
+    H('7. Egresos e ingresos de la sede'),
+    movs.length ? T(['Egreso', 'Ingreso', 'Responsable', 'Motivo / destino', 'Guía'], movs.map(m => [fd(m.fecha_egreso), m.fecha_ingreso ? fd(m.fecha_ingreso) : 'Fuera de la sede', m.responsable, m.observaciones || '', m.guia_numero || '']), [1300, 1500, 2600, 3600, 1000]) : vacio(),
+    H('8. Estado del plan de mantención'),
+    (() => { const L = DB.t.activos.filter(a => ['vencida', 'porvencer'].includes((IX.calc[a.id] || {}).estado)).sort((x, y) => (IX.calc[x.id].dias ?? 0) - (IX.calc[y.id].dias ?? 0));
+      return L.length ? T(['ID', 'Activo', 'Última mantención', 'Próxima', 'Estado'], L.map(a => { const c = IX.calc[a.id]; return [a.id, a.nombre, fd(c.ult), fd(c.prox), c.estado === 'vencida' ? 'Vencida' : 'Por vencer']; }), [1000, 4000, 1700, 1700, 1600]) : P('Todos los activos al día.'); })(),
+    P('', { after: 400 }),
+    new Table({ width: { size: 3800, type: WidthType.DXA }, columnWidths: [3800], layout: TableLayoutType.FIXED, alignment: AlignmentType.CENTER, borders: { top: NB, bottom: NB, left: NB, right: NB, insideHorizontal: NB, insideVertical: NB }, rows: [
+      new TableRow({ children: [fC([new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 60 }, children: firma ? [new ImageRun({ data: firma.data, transformation: { width: Math.round(fH * firma.w / firma.h), height: fH } })] : [new TextRun({ ...F, text: ' ', size: 60 })] })])] }),
+      new TableRow({ children: [fC([P(DB.cfg('responsable') || '', { bold: true, al: AlignmentType.CENTER, after: 0 })], true)] }),
+      new TableRow({ children: [fC([P('Responsable', { al: AlignmentType.CENTER, after: 0 })])] })] })
+  ];
+  return D.Packer.toBlob(new Document({ sections: [{ properties: { page: { margin: { top: 1300, bottom: 800, left: 800, right: 800, header: 450 } } }, headers: { default: new Header({ children: [head] }) }, children: ch }] }));
+}
+
+async function exportEntrega(desde, hasta, areasSel, boxSel = '#zipProg') {
+  if (!areasSel.length) return toast('Marca al menos un área', 'error');
+  if (desde > hasta) return toast('La fecha "desde" es posterior a "hasta"', 'error');
+  const box = $(boxSel);
+  box.innerHTML = `<div class="prog" style="margin:12px 0"><div class="prog-bar"><span id="zpb"></span></div><div id="zpt" class="muted" style="margin-top:6px">Preparando…</div></div>`;
+  const paso = (p, t) => { $('#zpb').style.width = p.toFixed(1) + '%'; $('#zpt').textContent = t; };
+  const D = await vendor('js/vendor/docx.umd.js', 'docx'), JSZip = await vendor('js/vendor/jszip.min.js', 'JSZip');
+  const firma = await bufDe(DB.cfg('firma')).catch(() => null), logo = await bufLogo();
+  const zip = new JSZip(), raiz = `Entrega_${desde}_al_${hasta}`;
+  paso(2, 'Informe de novedades…');
+  const informe = await informeNovedades(D, desde, hasta, firma, logo);
+  paso(5, 'Egresos e ingresos…');
+  const egr = await exportEgresos('', true, desde, hasta);
+  const total = areasSel.reduce((n, ar) => n + eqVivos().filter(e => tieneArea(e, ar)).length, 0);
+  const cache = {}; let hechas = 0;
+  for (const ar of areasSel) {
+    const nomA = AREA_CARPETA[ar][0], dir = `${raiz}/${limpiaNom(nomA)}`;
+    paso(5 + 90 * hechas / Math.max(total, 1), `${nomA}: plan e inventario…`);
+    zip.file(`${dir}/Plan de Mantención - ${limpiaNom(nomA)}.xlsx`, await exportPlan(ar, true));
+    zip.file(`${dir}/Inventario - ${limpiaNom(nomA)}.xlsx`, await exportInventario(ar, true));
+    zip.file(`${dir}/Informe de Novedades (general).docx`, informe);
+    if (egr) zip.file(`${dir}/Egresos e Ingresos (general).xlsx`, egr);
+    const eqs = eqVivos().filter(e => tieneArea(e, ar)).sort((x, y) => nombreFicha(x).localeCompare(nombreFicha(y), 'es', { numeric: true }));
+    const usados = {};
+    for (const e of eqs) {
+      let n = nombreFicha(e), k = n.toLowerCase();
+      usados[k] = (usados[k] || 0) + 1; if (usados[k] > 1) n += ` (${usados[k]})`;
+      cache[e.id] = cache[e.id] || await D.Packer.toBlob(fichaDocx(D, e, firma, logo));
+      zip.file(`${dir}/Fichas/${n}.docx`, cache[e.id]);
+      hechas++;
+      if (hechas % 5 === 0) { paso(5 + 90 * hechas / Math.max(total, 1), `${nomA}: ficha ${hechas} de ${total}`); await new Promise(r => setTimeout(r)); }
+    }
+  }
+  paso(96, 'Comprimiendo…');
+  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }, m => $('#zpb').style.width = (96 + m.percent * 0.04).toFixed(1) + '%');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = raiz + '.zip'; a.click();
+  paso(100, `Listo: ${areasSel.length} área(s), ${hechas} fichas${egr ? '' : ' · sin egresos en el período'}${firma ? '' : ' · sin firma: súbela en Configuración'}.`);
+}
+
+// =====================================================================
 // FICHAS E INFORMES
 // =====================================================================
 routes.fichas = () => {
   view().innerHTML = `<h1 class="title">Exportar e informes</h1><p class="sub">Todas las exportaciones del sistema están aquí: fichas Word/PDF, plan, inventario, calibraciones, traslados e historial. Lo que se abre en formato de impresión se guarda con "Imprimir" → "Guardar como PDF".</p>
-  <div class="card" style="margin-bottom:16px;border-color:#9fb7e8"><h2>Entrega semestral por área</h2>
-    <p class="muted">Todo lo de un área en un paso: las fichas de sus equipos (con tu firma) y el plan e inventario filtrados por esa área. Un equipo que pertenece a varias áreas aparece en cada una.</p>
-    <div class="toolbar"><select id="selArea">${areaOpts('', 'Elegir área…')}</select><span id="areaInfo" class="muted"></span></div>
-    <div class="toolbar">
-      <button class="btn dark" id="aZip">Descargar fichas Word de esta área (ZIP)</button>
-      <button class="btn dark" id="aZipT">Descargar fichas de TODAS las áreas (ZIP)</button>
-      <button class="btn" id="aPrint">Ver / imprimir fichas (PDF)</button>
-      <button class="btn" id="aPlan">Plan del área (Excel)</button>
-      <button class="btn" id="aInv">Inventario del área (Excel)</button>
-    </div>
+  <div class="card" style="margin-bottom:16px;border-color:#9fb7e8"><h2>Entrega semestral</h2>
+    <p class="muted">Genera un ZIP con una carpeta por área. Cada carpeta lleva: Plan de mantención del área, Inventario del área, Informe de novedades (general), Egresos e ingresos (general) y la carpeta <b>Fichas</b> con un Word por equipo, nombrado "Nombre del equipo - código". Un equipo de varias áreas va en cada una.</p>
+    <div class="toolbar"><label class="muted">Período desde <input type="date" id="enD" value="${semestreActual().desde}"></label><label class="muted">hasta <input type="date" id="enH" value="${semestreActual().hasta}"></label>
+      ${Object.entries(AREAS).map(([k, v]) => `<label class="muted"><input type="checkbox" class="enA" value="${k}" checked> ${esc(v)}</label>`).join('')}</div>
+    <div class="toolbar"><button class="btn dark" id="enGo">Generar entrega (ZIP)</button>
+      <select id="selArea">${areaOpts('', 'Ver fichas de un área…')}</select><button class="btn" id="aPrint">Ver / imprimir fichas del área (PDF)</button></div>
     <div id="zipProg"></div>
   </div>
   <div class="grid g2">
@@ -1598,13 +1712,9 @@ routes.fichas = () => {
   $('#xCal').onclick = () => guard(exportCalibraciones); $('#xTr').onclick = () => guard(exportTraslados); $('#xBj').onclick = () => guard(exportBajas);
   $('#xEg').onclick = () => guard(() => exportEgresos($('#egA').value)); $('#zGuias').onclick = () => guard(() => zipGuias($('#egA').value));
   $('#xPlan').onclick = () => guard(() => exportPlan()); $('#xInv').onclick = () => guard(() => exportInventario()); $('#xHist').onclick = () => guard(exportHist);
-  const selA = $('#selArea'), need = () => { if (!selA.value) { toast('Elige un área', 'error'); return false; } return true; };
-  selA.onchange = () => { const n = eqVivos().filter(e => tieneArea(e, selA.value)).length; $('#areaInfo').textContent = selA.value ? `${n} equipos · ${DB.t.activos.filter(a => tieneArea(a, selA.value)).length} activos` : ''; };
-  $('#aPrint').onclick = () => need() && go('#/imprimir/area/' + selA.value);
-  $('#aPlan').onclick = () => need() && guard(() => exportPlan(selA.value));
-  $('#aInv').onclick = () => need() && guard(() => exportInventario(selA.value));
-  $('#aZip').onclick = () => need() && guard(() => zipFichasArea(selA.value));
-  $('#aZipT').onclick = () => guard(() => zipFichasArea(''));
+  const selA = $('#selArea');
+  $('#aPrint').onclick = () => selA.value ? go('#/imprimir/area/' + selA.value) : toast('Elige un área', 'error');
+  $('#enGo').onclick = () => guard(() => exportEntrega($('#enD').value, $('#enH').value, $$('.enA:checked').map(c => c.value)));
 };
 
 routes.imprimir = async (kind, arg) => {
@@ -1707,7 +1817,7 @@ function xCell(ref, st, v) {
 function xRow(r, cols, styles, vals, attrs) {
   return `<row r="${r}" spans="1:${cols.length}" ${attrs}>${cols.map((c, i) => xCell(c + r, typeof styles[i] === 'function' ? styles[i](vals[i]) : styles[i], vals[i])).join('')}</row>`;
 }
-async function xlsxPlantilla(url, sheetPath, rowsXml, last, nombre) {
+async function xlsxPlantilla(url, sheetPath, rowsXml, last, nombre, asBlob) {
   const JSZip = await vendor('js/vendor/jszip.min.js', 'JSZip');
   const buf = await fetch(url, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('No se encontró la plantilla ' + url); return r.arrayBuffer(); });
   const zip = await JSZip.loadAsync(buf);
@@ -1716,6 +1826,7 @@ async function xlsxPlantilla(url, sheetPath, rowsXml, last, nombre) {
   const wb = await zip.file('xl/workbook.xml').async('string');
   zip.file('xl/workbook.xml', wb.replace(/\{\{LAST\}\}/g, last));
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  if (asBlob) return blob;
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre; a.click();
 }
 const codNum = c => { const l = DB.t.lugares.find(x => x.codigo === c); return l; };
@@ -1726,7 +1837,7 @@ const aplica = (a, area, flag) => ((a.areas || []).length ? tieneArea(a, area) :
 const sinCod = c => !c || /^s\s*\/?\s*c\s*\/?\s*pd$/i.test(String(c).trim());
 const nomArea = area => area ? '_' + AREA_CARPETA[area][0].replace(/\s+/g, '_') : '';
 
-async function exportPlan(area) {
+async function exportPlan(area, asBlob) {
   const ex = await extrasPlantilla();
   const acts = DB.t.activos.filter(a => !area || tieneArea(a, area)).sort((x, y) => x.nombre.localeCompare(y.nombre, 'es', { sensitivity: 'base' }));
   const cols = ['A','B','C','D','E','F','G','H','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z','AA','AB'];
@@ -1747,10 +1858,11 @@ async function exportPlan(area) {
       aplica(a, 'AER', 'carrera_ar'), aplica(a, 'EN', 'carrera_en'), aplica(a, 'ME', 'carrera_me')];
     return xRow(r, cols, styles, vals, 'ht="135" customHeight="1" thickTop="1" thickBot="1"');
   }).join('');
-  await xlsxPlantilla('plantillas/plan.xlsx', 'xl/worksheets/sheet1.xml', xml, Math.max(r, 3), `Plan_de_Mantencion${nomArea(area)}_${todayISO()}.xlsx`);
+  const out = await xlsxPlantilla('plantillas/plan.xlsx', 'xl/worksheets/sheet1.xml', xml, Math.max(r, 3), `Plan_de_Mantencion${nomArea(area)}_${todayISO()}.xlsx`, asBlob);
+  if (asBlob) return out;
   toast(`Plan exportado: ${acts.length} activos`);
 }
-async function exportInventario(area) {
+async function exportInventario(area, asBlob) {
   area = area || '';
   const ex = await extrasPlantilla();
   const q0 = invSt.q; invSt.q = '';
@@ -1767,7 +1879,8 @@ async function exportInventario(area) {
     return xRow(r, cols, styles, vals, 'ht="60" customHeight="1"');
   }).join('');
   invSt.q = q0;
-  await xlsxPlantilla('plantillas/inventario.xlsx', 'xl/worksheets/sheet3.xml', xml, Math.max(r, 6), `Inventario_de_Laboratorio-Taller${nomArea(area)}_${todayISO()}.xlsx`);
+  const out = await xlsxPlantilla('plantillas/inventario.xlsx', 'xl/worksheets/sheet3.xml', xml, Math.max(r, 6), `Inventario_de_Laboratorio-Taller${nomArea(area)}_${todayISO()}.xlsx`, asBlob);
+  if (asBlob) return out;
   toast(`Inventario exportado: ${rows.length} activos`);
 }
 async function exportHist() {
