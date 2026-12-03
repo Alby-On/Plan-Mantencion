@@ -1749,6 +1749,7 @@ function nombreFicha(e) {
   const cod = String(e.codigo_inventario || '').split('\n')[0].trim();
   return `${limpiaNom(a.nombre || e.activo_id)} - ${limpiaNom(cod || e.id)}`;
 }
+function aniosEntrega() { const ys = new Set([todayISO().slice(0, 4)]); (DB.t.novedades || []).forEach(n => ys.add(n.fecha.slice(0, 4))); (DB.t.movimientos || []).forEach(m => ys.add(m.fecha_egreso.slice(0, 4))); return [...ys].sort().reverse(); }
 function semestreActual() { const t = todayISO(), y = t.slice(0, 4); return { desde: +t.slice(5, 7) <= 6 ? `${y}-01-01` : `${y}-07-01`, hasta: t }; }
 const enRango = (f, d, h) => f && f >= d && f <= h;
 
@@ -1760,11 +1761,11 @@ async function exportEntrega(desde, hasta, areasSel, boxSel = '#zipProg') {
   const paso = (p, t) => { $('#zpb').style.width = p.toFixed(1) + '%'; $('#zpt').textContent = t; };
   const D = await vendor('js/vendor/docx.umd.js', 'docx'), JSZip = await vendor('js/vendor/jszip.min.js', 'JSZip');
   const firma = await bufDe(DB.cfg('firma')).catch(() => null), logo = await bufLogo();
-  const zip = new JSZip(), raiz = `Entrega_${desde}_al_${hasta}`;
+  const zip = new JSZip(), raiz = `Entrega_${desde.slice(0, 4)}`;
   paso(2, 'Informe de novedades…');
   const { lista: novs, blob: informe } = await exportNovedadesGeneral(desde, hasta);
   paso(5, 'Egresos e ingresos…');
-  const egr = await exportEgresos('', true, desde, hasta);
+  const egr = await exportEgresos(desde.slice(0, 4), true);
   const total = areasSel.reduce((n, ar) => n + eqVivos().filter(e => tieneArea(e, ar)).length, 0);
   const cache = {}; let hechas = 0;
   for (const ar of areasSel) {
@@ -1798,7 +1799,7 @@ routes.fichas = () => {
   view().innerHTML = `<h1 class="title">Exportar e informes</h1><p class="sub">Todas las exportaciones del sistema están aquí: fichas Word/PDF, plan, inventario, calibraciones, traslados e historial. Lo que se abre en formato de impresión se guarda con "Imprimir" → "Guardar como PDF".</p>
   <div class="card" style="margin-bottom:16px;border-color:#9fb7e8"><h2>Entrega semestral</h2>
     <p class="muted">Genera un ZIP con una carpeta por área. Cada carpeta lleva: Plan de mantención del área, Inventario del área, Informe de novedades (general, Excel con fecha, laboratorio, problema y estado), Egresos e ingresos (general) y la carpeta <b>Fichas</b> con un Word por equipo, nombrado "Nombre del equipo - código". Un equipo de varias áreas va en cada una.</p>
-    <div class="toolbar"><label class="muted">Período desde <input type="date" id="enD" value="${semestreActual().desde}"></label><label class="muted">hasta <input type="date" id="enH" value="${semestreActual().hasta}"></label>
+    <div class="toolbar"><label class="muted">Año de novedades y egresos <select id="enY">${opts(aniosEntrega(), todayISO().slice(0, 4))}</select></label>
       ${Object.entries(AREAS).map(([k, v]) => `<label class="muted"><input type="checkbox" class="enA" value="${k}" checked> ${esc(v)}</label>`).join('')}</div>
     <div class="toolbar"><button class="btn dark" id="enGo">Generar entrega (ZIP)</button><button class="btn" id="enInf">Solo informe de novedades (Excel)</button>
       <select id="selArea">${areaOpts('', 'Ver fichas de un área…')}</select><button class="btn" id="aPrint">Ver / imprimir fichas del área (PDF)</button></div>
@@ -1838,11 +1839,11 @@ routes.fichas = () => {
   const selA = $('#selArea');
   $('#aPrint').onclick = () => selA.value ? go('#/imprimir/area/' + selA.value) : toast('Elige un área', 'error');
   $('#enInf').onclick = () => guard(async () => {
-    const d = $('#enD').value, h = $('#enH').value; if (d > h) return toast('La fecha "desde" es posterior a "hasta"', 'error');
+    const y = $('#enY').value, d = `${y}-01-01`, h = `${y}-12-31`;
     const { lista, blob } = await exportNovedadesGeneral(d, h);
-    bajar(blob, `Informe_de_Novedades_${d}_al_${h}.xlsx`); toast(`Informe de novedades: ${lista.length} novedad(es)`);
+    bajar(blob, `Informe_de_Novedades_${y}.xlsx`); toast(`Informe de novedades: ${lista.length} novedad(es)`);
   });
-  $('#enGo').onclick = () => guard(() => exportEntrega($('#enD').value, $('#enH').value, $$('.enA:checked').map(c => c.value)));
+  $('#enGo').onclick = () => guard(() => exportEntrega(`${$('#enY').value}-01-01`, `${$('#enY').value}-12-31`, $$('.enA:checked').map(c => c.value)));
 };
 
 routes.imprimir = async (kind, arg) => {
