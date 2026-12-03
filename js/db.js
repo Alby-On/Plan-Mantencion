@@ -10,7 +10,7 @@ function rutValido(r) {
   const dv = 11 - (s % 11); return r.slice(-1) === (dv === 11 ? '0' : dv === 10 ? 'K' : String(dv));
 }
 const fmtRut = r => { r = normRut(r); return r.length < 2 ? r : r.slice(0, -1).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + '-' + r.slice(-1); };
-const TABLES = ['lugares', 'activos', 'equipos', 'mantenciones', 'archivos', 'config', 'traslados', 'bajas', 'movimientos'];
+const TABLES = ['lugares', 'activos', 'equipos', 'mantenciones', 'archivos', 'config', 'traslados', 'bajas', 'movimientos', 'novedades'];
 const PK = { lugares: 'codigo', config: 'clave' };
 const LS_KEY = 'planMantencion.v2';
 
@@ -63,7 +63,7 @@ const DB = {
       let all = [], from = 0, step = 1000;
       while (true) {
         const { data, error } = await this.sb.from(tbl).select('*').range(from, from + step - 1);
-        if (error) { if (tbl === 'bajas') { this.faltaBajas = true; break; } if (tbl === 'movimientos') { this.faltaMov = true; break; } throw error; }
+        if (error) { if (tbl === 'bajas') { this.faltaBajas = true; break; } if (tbl === 'movimientos') { this.faltaMov = true; break; } if (tbl === 'novedades') { this.faltaNov = true; break; } throw error; }
         all = all.concat(data);
         if (data.length < step) break;
         from += step;
@@ -89,7 +89,7 @@ const DB = {
   async insert(tbl, rows) {
     rows = Array.isArray(rows) ? rows : [rows];
     if (this.mode === 'local') {
-      if (tbl === 'mantenciones' || tbl === 'archivos' || tbl === 'traslados') {
+      if (['mantenciones', 'archivos', 'traslados', 'bajas', 'movimientos', 'novedades'].includes(tbl)) {
         let max = this.t[tbl].reduce((m, r) => Math.max(m, r.id || 0), 0);
         rows.forEach(r => { r.id = ++max; });
       }
@@ -97,7 +97,7 @@ const DB = {
       this.saveLocal();
       return rows;
     }
-    const clean = rows.map(r => { const c = { ...r }; if ((tbl === 'mantenciones' || tbl === 'archivos' || tbl === 'traslados') && c.id == null) delete c.id; return c; });
+    const clean = rows.map(r => { const c = { ...r }; if (['mantenciones', 'archivos', 'traslados', 'bajas', 'movimientos', 'novedades'].includes(tbl) && c.id == null) delete c.id; return c; });
     const { data, error } = await this.sb.from(tbl).insert(clean).select();
     if (error) throw error;
     data.forEach(r => this.t[tbl].push(r));

@@ -1552,6 +1552,176 @@ async function zipGuias(anio) {
 }
 
 // =====================================================================
+// INFORMES DE NOVEDADES (formato institucional)
+// =====================================================================
+const TIPOS_NOV = [['FE', 'Falla de Equipos / Instrumentos / Software'], ['EQ', 'Falta Equipamiento'], ['IN', 'Falta de Insumos'], ['OT', 'Otros']];
+const ESTADOS_NOV = ['Abierto', 'Informado', 'En gestión', 'Resuelto'];
+const nvSt = { q: '', lugar: '', estado: '', anio: '' };
+let TPL_NOV = null;
+async function plantillaNov() {
+  if (TPL_NOV) return TPL_NOV;
+  const JSZip = await vendor('js/vendor/jszip.min.js', 'JSZip');
+  const buf = await fetch('plantillas/informe_novedades.docx', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('Falta la plantilla del informe de novedades'); return r.arrayBuffer(); });
+  return (TPL_NOV = buf);
+}
+function wrapTxt(t, n = 95) {
+  const out = [];
+  String(t || '').split('\n').forEach(par => { let l = ''; par.split(/\s+/).filter(Boolean).forEach(w => { if ((l + ' ' + w).trim().length > n) { out.push(l); l = w; } else l = (l + ' ' + w).trim(); }); out.push(l); });
+  return out;
+}
+function novBodyXml(docXml, n) {
+  const x = v => xEsc(v ?? '');
+  const RUN = t => `<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">${x(t)}</w:t></w:r>`;
+  const row = t => `<w:tr><w:trPr><w:trHeight w:val="374" w:hRule="exact"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="8504" w:type="dxa"/><w:tcBorders><w:bottom w:val="single" w:sz="4" w:color="000000"/></w:tcBorders><w:vAlign w:val="bottom"/></w:tcPr><w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr>${RUN(t)}</w:p></w:tc></w:tr>`;
+  const lines = wrapTxt(n.descripcion); while (lines.length < 7) lines.push('');
+  const desc = '<w:tbl><w:tblPr><w:tblW w:w="8504" w:type="dxa"/><w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="8504"/></w:tblGrid>' + lines.map(row).join('') + '</w:tbl><w:p/>';
+  const f = n.fecha || '';
+  const v = { DOCENTE: n.docente, ASIGNATURA: n.asignatura, DD: f.slice(8, 10), MM: f.slice(5, 7), AA: f.slice(2, 4), HORARIO: n.horario, LAB: n.lugar };
+  TIPOS_NOV.forEach(([k], i) => { v['X' + (i + 1)] = (n.tipos || []).includes(k) ? 'X' : ''; v['O' + (i + 1)] = (n.obs || {})[k] || ''; });
+  let s = docXml;
+  for (const [k, val] of Object.entries(v)) s = s.split(`{{${k}}}`).join(x(val));
+  return s.replace('{{DESC}}', desc).replace('{{FIRMA}}', '');
+}
+async function docxNovedades(lista) {
+  const JSZip = await vendor('js/vendor/jszip.min.js', 'JSZip');
+  const zip = await JSZip.loadAsync(await plantillaNov());
+  const xml = await zip.file('word/document.xml').async('string');
+  const b0 = xml.indexOf('<w:body>') + 8, sp = xml.lastIndexOf('<w:sectPr');
+  const head = xml.slice(0, b0), tail = xml.slice(sp);
+  const cuerpo = n => { const t = novBodyXml(xml, n); return t.slice(t.indexOf('<w:body>') + 8, t.lastIndexOf('<w:sectPr')); };
+  const vacia = { fecha: '', descripcion: 'Sin novedades registradas en el período.' };
+  const partes = (lista.length ? lista : [vacia]).map(cuerpo);
+  zip.file('word/document.xml', head + partes.join('<w:p><w:r><w:br w:type="page"/></w:r></w:p>') + tail);
+  return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+}
+const bajar = (blob, nombre) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre; a.click(); };
+const tiposTxt = n => (n.tipos || []).map(k => (TIPOS_NOV.find(t => t[0] === k) || [, k])[1]).join(' · ');
+
+routes.novedades = () => {
+  if (DB.faltaNov) { view().innerHTML = `<h1 class="title">Informes de novedades</h1><div class="card"><b>Falta crear la tabla de novedades en la base de datos.</b></div>`; return; }
+  const N = DB.t.novedades || [];
+  const anios = [...new Set(N.map(n => n.fecha.slice(0, 4)))].sort().reverse();
+  view().innerHTML = `
+  <div class="head"><div><h1 class="title">Informes de novedades</h1><p class="sub">Problemas detectados en laboratorios y talleres, en el formato institucional "Informe de Novedades", con sus respaldos (informe firmado, fotos, correo).</p></div>
+  <div class="toolbar" style="margin:0"><button class="btn" id="nvImp">Importar respaldos (carpeta)…</button><button class="btn primary" id="nvNew">+ Registrar novedad</button></div></div>
+  <div class="kpis" style="margin-bottom:16px">
+    <div class="kpi"><div class="n">${N.filter(n => n.estado !== 'Resuelto').length}</div><div class="l">Pendientes (no resueltas)</div></div>
+    <div class="kpi"><div class="n">${N.filter(n => n.fecha.startsWith(todayISO().slice(0, 4))).length}</div><div class="l">Novedades ${todayISO().slice(0, 4)}</div></div>
+    <div class="kpi"><div class="n">${N.filter(n => (n.archivos || []).length).length}</div><div class="l">Con respaldo adjunto</div></div>
+    <div class="kpi"><div class="n">${N.length}</div><div class="l">Total</div></div></div>
+  <div class="toolbar"><input type="search" id="nq" placeholder="Laboratorio, docente, problema…" value="${esc(nvSt.q)}">
+    <select id="nl">${opts([...new Set(N.map(n => n.lugar).filter(Boolean))].sort(), nvSt.lugar, 'Todos los lugares')}</select>
+    <select id="ne">${opts(ESTADOS_NOV, nvSt.estado, 'Todos los estados')}</select>
+    <select id="na">${opts(anios, nvSt.anio, 'Todos los años')}</select></div>
+  <div id="nvTbl"></div>`;
+  $('#nvNew').onclick = () => novForm();
+  $('#nvImp').onclick = importarRespNov;
+  const bind = (id, k) => $(id).oninput = ev => { nvSt[k] = ev.target.value; drawNov(); };
+  bind('#nq', 'q'); bind('#nl', 'lugar'); bind('#ne', 'estado'); bind('#na', 'anio');
+  drawNov();
+};
+function drawNov() {
+  const q = norm(nvSt.q);
+  const rows = [...(DB.t.novedades || [])].filter(n => (!nvSt.lugar || n.lugar === nvSt.lugar) && (!nvSt.estado || n.estado === nvSt.estado) && (!nvSt.anio || n.fecha.startsWith(nvSt.anio))
+    && (!q || norm(`${n.lugar} ${n.docente} ${n.asignatura} ${n.descripcion} ${JSON.stringify(n.obs || {})}`).includes(q))).sort((a, b) => b.fecha.localeCompare(a.fecha) || b.id - a.id);
+  const chip = e => `<span class="chip ${e === 'Resuelto' ? 'st-aldia' : e === 'Abierto' ? 'st-vencida' : 'st-porvencer'}">${esc(e || 'Abierto')}</span>`;
+  const el = $('#nvTbl');
+  el.innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr><th class="c">Fecha</th><th>Lugar</th><th>Problema</th><th class="hide-m">Docente</th><th>Estado</th><th>Respaldos</th><th></th></tr></thead><tbody>
+  ${rows.map(n => `<tr><td class="c">${fmtD(n.fecha)}${n.horario ? `<div class="muted" style="font-size:12px">${esc(n.horario)}</div>` : ''}</td><td><b>${esc(n.lugar || '')}</b></td>
+    <td class="nm" style="max-width:380px">${esc(tiposTxt(n))}<div class="muted" style="font-size:12.5px">${esc(String(n.descripcion || '').slice(0, 140))}</div></td><td class="hide-m">${esc(n.docente || '')}</td>
+    <td>${chip(n.estado)}${n.fecha_resolucion ? `<div class="muted" style="font-size:12px">${fmtD(n.fecha_resolucion)}</div>` : ''}</td>
+    <td>${(n.archivos || []).map((f, i) => `<button class="btn sm" data-f="${n.id}:${i}" title="${esc(f.nombre)}">${/\.pdf$/i.test(f.nombre) ? 'PDF' : /\.(msg|eml)$/i.test(f.nombre) ? 'Correo' : 'Foto'}</button>`).join(' ') || '<span class="muted">—</span>'}</td>
+    <td style="white-space:nowrap"><button class="btn sm" data-doc="${n.id}">Formato Word</button> <button class="btn sm" data-ed="${n.id}">Editar</button></td></tr>`).join('')}
+  </tbody></table>${rows.length ? '' : '<div class="empty">Sin novedades registradas</div>'}</div><div class="count">${rows.length} registro(s)</div>`;
+  const byId = id => (DB.t.novedades || []).find(n => String(n.id) === String(id));
+  $$('[data-ed]', el).forEach(b => b.onclick = () => novForm(byId(b.dataset.ed)));
+  $$('[data-doc]', el).forEach(b => b.onclick = () => guard(async () => { const n = byId(b.dataset.doc); bajar(await docxNovedades([n]), `Informe de Novedades ${n.lugar || ''} ${n.fecha}.docx`); }));
+  $$('[data-f]', el).forEach(b => b.onclick = () => guard(async () => { const [id, i] = b.dataset.f.split(':'); const f = byId(id).archivos[+i]; const u = await DB.fileUrl(f.path); u ? window.open(u, '_blank') : toast('No se encontró el archivo', 'error'); }));
+}
+function novForm(n) {
+  const nuevo = !n; n = n || { fecha: todayISO(), horario: 'Diurno', docente: DB.cfg('responsable') || '', tipos: [], obs: {}, estado: 'Abierto', archivos: [] };
+  const archivos = [...(n.archivos || [])];
+  openModal(`<h2>${nuevo ? 'Registrar novedad' : 'Editar novedad'}</h2>
+  <form class="form" id="nf">
+    <label>Fecha<input type="date" name="fecha" required value="${esc(n.fecha)}"></label>
+    <label>Horario<input name="horario" list="horList" value="${esc(n.horario || '')}"><datalist id="horList">${opts(['Diurno', 'Vespertino'])}</datalist></label>
+    <label>Laboratorio / taller<select name="lugar" required>${lugarOpts(n.lugar || '')}</select></label>
+    <label>Nombre docente (quien informa)<input name="docente" value="${esc(n.docente || '')}"></label>
+    <label class="full">Asignatura / laboratorio<input name="asignatura" value="${esc(n.asignatura || '')}" placeholder="Ej: Laboratorio LEE o Taller de instrumentación y control"></label>
+    <div class="full" style="grid-column:1/-1"><label style="margin-bottom:4px">Problema (marca uno o más y anota la observación)</label>
+      ${TIPOS_NOV.map(([k, t]) => `<div style="display:flex;gap:10px;align-items:center;margin-bottom:6px"><label style="flex:0 0 300px;flex-direction:row;gap:6px;align-items:center"><input type="checkbox" name="tipo" value="${k}" ${(n.tipos || []).includes(k) ? 'checked' : ''}> ${esc(t)}</label><input name="obs_${k}" value="${esc((n.obs || {})[k] || '')}" placeholder="Observación" style="flex:1;padding:7px 9px;border:1px solid var(--line2);border-radius:8px"></div>`).join('')}</div>
+    <label class="full">Descripción o sugerencia<textarea name="descripcion" style="min-height:90px">${esc(n.descripcion || '')}</textarea></label>
+    <label>Informado a (correo)<input name="informado_a" value="${esc(n.informado_a || '')}" placeholder="Ej: Esteban Silva (CC: …)"></label>
+    <label>Fecha en que se informó<input type="date" name="fecha_informe" value="${esc(n.fecha_informe || '')}"></label>
+    <label>Estado<select name="estado">${opts(ESTADOS_NOV, n.estado || 'Abierto')}</select></label>
+    <label>Fecha de resolución<input type="date" name="fecha_resolucion" value="${esc(n.fecha_resolucion || '')}"></label>
+    <label class="full">Solución / respuesta<input name="resolucion" value="${esc(n.resolucion || '')}"></label>
+    <div class="full" style="grid-column:1/-1"><label style="margin-bottom:4px">Respaldos (informe firmado escaneado, fotos, correo .msg)</label>
+      <div id="nfArch" class="muted" style="font-size:12.5px;margin-bottom:6px"></div><input type="file" name="files" multiple accept=".pdf,image/*,.msg,.eml"></div>
+  </form>
+  <div class="form-actions">${nuevo ? '' : '<button class="btn danger" id="del" style="margin-right:auto">Eliminar</button>'}<button class="btn" data-close>Cancelar</button><button class="btn" id="okDoc">Guardar y descargar formato</button><button class="btn primary" id="ok">Guardar</button></div>`, card => {
+    const drawA = () => { $('#nfArch', card).innerHTML = archivos.length ? archivos.map((f, i) => `${esc(f.nombre)} <a href="javascript:void 0" data-x="${i}">✕</a>`).join(' · ') : 'Sin respaldos adjuntos';
+      $$('[data-x]', card).forEach(a => a.onclick = () => { archivos.splice(+a.dataset.x, 1); drawA(); }); };
+    drawA();
+    const guardar = async () => {
+      const f = $('#nf', card); if (!f.reportValidity()) return null;
+      const fd = new FormData(f), v = k => (fd.get(k) || '').trim() || null;
+      const tipos = fd.getAll('tipo'), obs = {}; TIPOS_NOV.forEach(([k]) => { const o = v('obs_' + k); if (o) obs[k] = o; });
+      if (!tipos.length && !v('descripcion')) { toast('Marca un problema o escribe la descripción', 'error'); return null; }
+      for (const file of fd.getAll('files').filter(x => x && x.size)) archivos.push({ path: await DB.uploadFile(file, 'novedades'), nombre: file.name });
+      const r = { fecha: v('fecha'), horario: v('horario'), lugar: v('lugar'), docente: v('docente'), asignatura: v('asignatura'), tipos, obs, descripcion: v('descripcion'),
+        informado_a: v('informado_a'), fecha_informe: v('fecha_informe'), estado: v('estado') || 'Abierto', fecha_resolucion: v('fecha_resolucion'), resolucion: v('resolucion'), archivos };
+      let res; if (nuevo) { res = await DB.insert('novedades', r); } else { await DB.update('novedades', n.id, r); res = { ...n, ...r }; }
+      closeModal(); reindex(); render(); toast(nuevo ? 'Novedad registrada' : 'Novedad actualizada');
+      return Array.isArray(res) ? res[0] : (res || r);
+    };
+    $('#ok', card).onclick = () => guard(guardar);
+    $('#okDoc', card).onclick = () => guard(async () => { const r = await guardar(); if (r) bajar(await docxNovedades([r]), `Informe de Novedades ${r.lugar || ''} ${r.fecha}.docx`); });
+    if (!nuevo) $('#del', card).onclick = () => guard(async () => {
+      if (!confirm('¿Eliminar esta novedad y sus respaldos? No se puede deshacer.')) return;
+      for (const f of n.archivos || []) await DB.removeFile(f.path).catch(() => { });
+      await DB.remove('novedades', n.id); closeModal(); reindex(); render(); toast('Novedad eliminada');
+    });
+  });
+}
+// Importa una carpeta con la estructura Mes/Laboratorio/archivos y adjunta cada archivo a la novedad de ese lugar y mes
+function importarRespNov() {
+  const MESES_ES = { enero: 1, febrero: 2, marzo: 3, abril: 4, mayo: 5, junio: 6, julio: 7, agosto: 8, septiembre: 9, octubre: 10, noviembre: 11, diciembre: 12 };
+  const inp = document.createElement('input'); inp.type = 'file'; inp.webkitdirectory = true; inp.multiple = true;
+  inp.onchange = () => guard(async () => {
+    const files = [...inp.files].filter(f => /\.(pdf|jpe?g|png|msg|eml)$/i.test(f.name));
+    const lug = DB.t.lugares.map(l => l.codigo);
+    const plan = [];
+    for (const f of files) {
+      const parts = (f.webkitRelativePath || f.name).split('/');
+      const mesN = parts.map(p => MESES_ES[norm(p).replace(/\s.*/, '')]).find(Boolean);
+      const labTok = parts.slice(0, -1).map(p => norm(p).toUpperCase().split(/[\s_-]+/)[0].replace(/^LUM$/, 'TUM')).reverse().find(t => lug.includes(t));
+      const dia = (parts.join(' ').match(/(\d{2})[-_](\d{2})[-_](\d{4})/) || []);
+      let cand = (DB.t.novedades || []).filter(n => n.lugar === labTok && (!mesN || +n.fecha.slice(5, 7) === mesN));
+      if (cand.length > 1 && dia[1]) { const c2 = cand.filter(n => n.fecha === `${dia[3]}-${dia[2]}-${dia[1]}`); if (c2.length) cand = c2; }
+      const n = cand.length === 1 ? cand[0] : null;
+      if (n && !(n.archivos || []).some(a => a.nombre === f.name)) plan.push([n, f]);
+    }
+    if (!plan.length) return toast('No encontré archivos nuevos que calcen con novedades registradas (se busca por mes y laboratorio)', 'error');
+    if (!confirm(`Se adjuntarán ${plan.length} archivos a ${new Set(plan.map(p => p[0].id)).size} novedades. ¿Continuar?`)) return;
+    const box = document.createElement('div'); $('#nvTbl').before(box);
+    box.innerHTML = `<div class="prog" style="margin:12px 0"><div class="prog-bar"><span id="nib"></span></div><div id="nit" class="muted" style="margin-top:6px"></div></div>`;
+    for (let i = 0; i < plan.length; i++) {
+      const [n, f] = plan[i];
+      $('#nib').style.width = ((i + 1) / plan.length * 100).toFixed(1) + '%'; $('#nit').textContent = `${i + 1} de ${plan.length} · ${n.lugar} ${fmtD(n.fecha)} · ${f.name}`;
+      n.archivos = [...(n.archivos || []), { path: await DB.uploadFile(f, 'novedades'), nombre: f.name }];
+      await DB.update('novedades', n.id, { archivos: n.archivos });
+    }
+    toast(`${plan.length} respaldos adjuntados`); reindex(); render();
+  });
+  inp.click();
+}
+async function exportNovedadesGeneral(desde, hasta) {
+  const lista = (DB.t.novedades || []).filter(n => enRango(n.fecha, desde, hasta)).sort((a, b) => a.fecha.localeCompare(b.fecha) || a.id - b.id);
+  return { lista, blob: await docxNovedades(lista) };
+}
+
+// =====================================================================
 // ENTREGA SEMESTRAL: una carpeta por área con plan, inventario, informe de novedades, egresos/ingresos y fichas
 // =====================================================================
 const limpiaNom = t => String(t || '').replace(/[\\/:*?"<>|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
@@ -1563,72 +1733,6 @@ function nombreFicha(e) {
 function semestreActual() { const t = todayISO(), y = t.slice(0, 4); return { desde: +t.slice(5, 7) <= 6 ? `${y}-01-01` : `${y}-07-01`, hasta: t }; }
 const enRango = (f, d, h) => f && f >= d && f <= h;
 
-async function informeNovedades(D, desde, hasta, firma, logo) {
-  const { Document, Paragraph, Table, TableRow, TableCell, TextRun, WidthType, AlignmentType, ImageRun, BorderStyle, ShadingType, TableLayoutType, Header } = D;
-  const F = { font: 'Calibri', size: 18 };
-  const B = { style: BorderStyle.SINGLE, size: 4, color: '000000' }, NB = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
-  const brd = { top: B, bottom: B, left: B, right: B };
-  const P = (t, o = {}) => new Paragraph({ alignment: o.al, spacing: { before: o.before || 0, after: o.after ?? 60 }, children: [new TextRun({ ...F, text: String(t ?? ''), bold: o.bold, size: o.size || F.size, color: o.color })] });
-  const C = (t, o = {}) => new TableCell({ children: String(t ?? '').split('\n').map(l => P(l, { bold: o.bold, al: o.al, after: 0 })), borders: brd, shading: o.head ? { type: ShadingType.CLEAR, color: 'auto', fill: 'D9D9D9' } : undefined, margins: { top: 40, bottom: 40, left: 80, right: 80 } });
-  const T = (head, rows, widths) => new Table({ width: { size: widths.reduce((x, y) => x + y, 0), type: WidthType.DXA }, columnWidths: widths, layout: TableLayoutType.FIXED,
-    rows: [new TableRow({ tableHeader: true, children: head.map(h => C(h, { bold: true, head: true, al: AlignmentType.CENTER })) }), ...rows.map(r => new TableRow({ cantSplit: true, children: r.map(c => C(c)) }))] });
-  const H = t => P(t, { bold: true, size: 22, before: 240, after: 100 });
-  const vacio = () => P('Sin novedades en el período.', { color: '666666' });
-  const nom = id => (IX.activo[(IX.equipo[id] || {}).activo_id] || {}).nombre || '';
-  const fd = iso => iso ? fmtD(iso).replace(/-/g, '/') : '';
-  const eqs = eqVivos(), M = DB.t.mantenciones.filter(m => enRango(m.fecha, desde, hasta));
-  const prev = M.filter(m => m.tipo === 'Preventiva' && !/^Revisión de recepción/.test(m.descripcion || '')), corr = M.filter(m => m.tipo === 'Correctiva'), cal = M.filter(m => m.tipo === 'Calibración');
-  const recep = DB.t.mantenciones.filter(m => m.equipo_id && enRango(m.fecha, desde, hasta) && /^Revisión de recepción/.test(m.descripcion || ''));
-  const nuevosIds = new Set([...recep.map(m => m.equipo_id), ...DB.t.equipos.filter(e => e.creado && e.creado.slice(0, 10) > '2026-11-27' && enRango(e.creado.slice(0, 10), desde, hasta)).map(e => e.id)]);
-  const nuevos = [...nuevosIds].map(id => IX.equipo[id]).filter(Boolean);
-  const bajas = (DB.t.bajas || []).filter(b => !b.revertida && enRango(b.fecha, desde, hasta));
-  const tras = (DB.t.traslados || []).filter(t => enRango(t.fecha, desde, hasta));
-  const movs = (DB.t.movimientos || []).filter(m => enRango(m.fecha_egreso, desde, hasta) || enRango(m.fecha_ingreso, desde, hasta));
-  const fuera = (DB.t.movimientos || []).filter(m => !m.fecha_ingreso);
-  const est = { aldia: 0, porvencer: 0, vencida: 0 }; DB.t.activos.forEach(a => { const c = IX.calc[a.id] || {}; if (est[c.estado] != null) est[c.estado]++; });
-  const prevEqIds = id => new Set(prev.filter(m => m.equipo_id ? tieneArea(IX.equipo[m.equipo_id] || {}, id) : tieneArea(IX.activo[m.activo_id] || {}, id)).map(m => m.id)).size;
-  const areas = Object.keys(AREAS);
-  const fH = firma ? Math.round(Math.min(85, 190 * firma.h / firma.w)) : 0;
-  const head = logo ? new Paragraph({ alignment: AlignmentType.RIGHT, children: [new ImageRun({ data: logo.data, transformation: { width: Math.round(60 * logo.w / logo.h), height: 60 } })] }) : P(DB.cfg('institucion') || 'INACAP', { bold: true, al: AlignmentType.RIGHT });
-  const fC = (children, top) => new TableCell({ children, borders: { top: top ? B : NB, bottom: NB, left: NB, right: NB }, margins: { top: top ? 40 : 0, bottom: 0, left: 0, right: 0 } });
-  const ch = [
-    P('INFORME DE NOVEDADES – EQUIPOS DE LABORATORIO / TALLER', { bold: true, size: 26, al: AlignmentType.CENTER, after: 160 }),
-    T(['Campo', 'Detalle'], [['Sede', DB.cfg('sede') || ''], ['Área', 'General (todas las áreas)'], ['Período', `${fd(desde)} al ${fd(hasta)}`], ['Fecha de emisión', fd(todayISO())], ['Responsable', DB.cfg('responsable') || '']], [2600, 7400]),
-    H('1. Resumen del período'),
-    T(['Indicador', 'General', ...areas.map(k => AREAS[k])], [
-      ['Equipos en uso', eqs.length, ...areas.map(k => eqs.filter(e => tieneArea(e, k)).length)],
-      ['Activos', DB.t.activos.length, ...areas.map(k => DB.t.activos.filter(a => tieneArea(a, k)).length)],
-      ['Mantenciones preventivas realizadas', prev.length, ...areas.map(prevEqIds)],
-      ['Mantenciones correctivas', corr.length, '', '', ''], ['Calibraciones', cal.length, '', '', ''],
-      ['Equipos ingresados', nuevos.length, ...areas.map(k => nuevos.filter(e => tieneArea(e, k)).length)],
-      ['Equipos dados de baja', bajas.length, '', '', ''], ['Traslados internos', tras.length, '', '', ''],
-      ['Egresos / ingresos de la sede', movs.length, '', '', ''], ['Equipos fuera de la sede (sin ingreso)', fuera.length, '', '', ''],
-      ['Plan al ' + fd(todayISO()) + ': al día / por vencer / vencidas', `${est.aldia} / ${est.porvencer} / ${est.vencida}`, '', '', '']
-    ].map(r => r.map(String)), [3800, 1550, 1550, 1550, 1550]),
-    H('2. Equipos ingresados'),
-    nuevos.length ? T(['ID', 'Equipo', 'Marca / modelo', 'Código', 'Lugar', 'Llegada'], nuevos.map(e => [e.id, nom(e.id), [e.marca, e.modelo].filter(Boolean).join(' '), e.codigo_inventario || '', e.lugar || '', fd(e.fecha_llegada)]), [1100, 2700, 1900, 1700, 1000, 1600]) : vacio(),
-    H('3. Equipos dados de baja'),
-    bajas.length ? T(['Fecha', 'ID', 'Equipo', 'Motivo', 'Documento'], bajas.map(b => [fd(b.fecha), b.equipo_id || '', (b.datos || {}).activo || '', b.motivo + (b.detalle ? '\n' + b.detalle : ''), b.documento || '']), [1300, 1100, 2800, 3200, 1600]) : vacio(),
-    H('4. Traslados internos'),
-    tras.length ? T(['Fecha', 'ID', 'Equipo', 'Desde → hacia', 'Tipo / motivo'], tras.map(t => [fd(t.fecha), t.equipo_id || '', nom(t.equipo_id), `${t.desde || ''} → ${t.hacia || ''}`, [t.tipo, t.motivo].filter(Boolean).join(' · ')]), [1300, 1100, 2800, 2000, 2800]) : vacio(),
-    H('5. Mantenciones correctivas'),
-    corr.length ? T(['Fecha', 'ID', 'Equipo', 'Descripción', 'Empresa'], corr.map(m => [fd(m.fecha), m.equipo_id || m.activo_id, nom(m.equipo_id) || (IX.activo[m.activo_id] || {}).nombre || '', m.descripcion || '', m.empresa || '']), [1300, 1100, 2600, 3600, 1400]) : vacio(),
-    H('6. Calibraciones'),
-    cal.length ? T(['Fecha', 'ID', 'Equipo', 'Descripción', 'Empresa'], cal.map(m => [fd(m.fecha), m.equipo_id || m.activo_id, nom(m.equipo_id) || (IX.activo[m.activo_id] || {}).nombre || '', m.descripcion || '', m.empresa || '']), [1300, 1100, 2600, 3600, 1400]) : vacio(),
-    H('7. Egresos e ingresos de la sede'),
-    movs.length ? T(['Egreso', 'Ingreso', 'Responsable', 'Motivo / destino', 'Guía'], movs.map(m => [fd(m.fecha_egreso), m.fecha_ingreso ? fd(m.fecha_ingreso) : 'Fuera de la sede', m.responsable, m.observaciones || '', m.guia_numero || '']), [1300, 1500, 2600, 3600, 1000]) : vacio(),
-    H('8. Estado del plan de mantención'),
-    (() => { const L = DB.t.activos.filter(a => ['vencida', 'porvencer'].includes((IX.calc[a.id] || {}).estado)).sort((x, y) => (IX.calc[x.id].dias ?? 0) - (IX.calc[y.id].dias ?? 0));
-      return L.length ? T(['ID', 'Activo', 'Última mantención', 'Próxima', 'Estado'], L.map(a => { const c = IX.calc[a.id]; return [a.id, a.nombre, fd(c.ult), fd(c.prox), c.estado === 'vencida' ? 'Vencida' : 'Por vencer']; }), [1000, 4000, 1700, 1700, 1600]) : P('Todos los activos al día.'); })(),
-    P('', { after: 400 }),
-    new Table({ width: { size: 3800, type: WidthType.DXA }, columnWidths: [3800], layout: TableLayoutType.FIXED, alignment: AlignmentType.CENTER, borders: { top: NB, bottom: NB, left: NB, right: NB, insideHorizontal: NB, insideVertical: NB }, rows: [
-      new TableRow({ children: [fC([new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 60 }, children: firma ? [new ImageRun({ data: firma.data, transformation: { width: Math.round(fH * firma.w / firma.h), height: fH } })] : [new TextRun({ ...F, text: ' ', size: 60 })] })])] }),
-      new TableRow({ children: [fC([P(DB.cfg('responsable') || '', { bold: true, al: AlignmentType.CENTER, after: 0 })], true)] }),
-      new TableRow({ children: [fC([P('Responsable', { al: AlignmentType.CENTER, after: 0 })])] })] })
-  ];
-  return D.Packer.toBlob(new Document({ sections: [{ properties: { page: { margin: { top: 1300, bottom: 800, left: 800, right: 800, header: 450 } } }, headers: { default: new Header({ children: [head] }) }, children: ch }] }));
-}
-
 async function exportEntrega(desde, hasta, areasSel, boxSel = '#zipProg') {
   if (!areasSel.length) return toast('Marca al menos un área', 'error');
   if (desde > hasta) return toast('La fecha "desde" es posterior a "hasta"', 'error');
@@ -1639,7 +1743,12 @@ async function exportEntrega(desde, hasta, areasSel, boxSel = '#zipProg') {
   const firma = await bufDe(DB.cfg('firma')).catch(() => null), logo = await bufLogo();
   const zip = new JSZip(), raiz = `Entrega_${desde}_al_${hasta}`;
   paso(2, 'Informe de novedades…');
-  const informe = await informeNovedades(D, desde, hasta, firma, logo);
+  const { lista: novs, blob: informe } = await exportNovedadesGeneral(desde, hasta);
+  const resp = [];
+  for (const n of novs) for (const f of n.archivos || []) resp.push([n, f]);
+  const urls = resp.length ? await DB.fileUrls(resp.map(r => r[1].path)) : {};
+  const respBlobs = [];
+  for (const [n, f] of resp) { const u = urls[f.path]; if (!u) continue; const b = await fetch(u).then(r => r.ok ? r.blob() : null).catch(() => null); if (b) respBlobs.push([`${n.fecha} ${limpiaNom(n.lugar || '')} - ${limpiaNom(f.nombre)}`, b]); }
   paso(5, 'Egresos e ingresos…');
   const egr = await exportEgresos('', true, desde, hasta);
   const total = areasSel.reduce((n, ar) => n + eqVivos().filter(e => tieneArea(e, ar)).length, 0);
@@ -1650,6 +1759,7 @@ async function exportEntrega(desde, hasta, areasSel, boxSel = '#zipProg') {
     zip.file(`${dir}/Plan de Mantención - ${limpiaNom(nomA)}.xlsx`, await exportPlan(ar, true));
     zip.file(`${dir}/Inventario - ${limpiaNom(nomA)}.xlsx`, await exportInventario(ar, true));
     zip.file(`${dir}/Informe de Novedades (general).docx`, informe);
+    respBlobs.forEach(([nm, b]) => zip.file(`${dir}/Respaldos Informe de Novedades/${nm}`, b));
     if (egr) zip.file(`${dir}/Egresos e Ingresos (general).xlsx`, egr);
     const eqs = eqVivos().filter(e => tieneArea(e, ar)).sort((x, y) => nombreFicha(x).localeCompare(nombreFicha(y), 'es', { numeric: true }));
     const usados = {};
@@ -1665,7 +1775,7 @@ async function exportEntrega(desde, hasta, areasSel, boxSel = '#zipProg') {
   paso(96, 'Comprimiendo…');
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }, m => $('#zpb').style.width = (96 + m.percent * 0.04).toFixed(1) + '%');
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = raiz + '.zip'; a.click();
-  paso(100, `Listo: ${areasSel.length} área(s), ${hechas} fichas${egr ? '' : ' · sin egresos en el período'}${firma ? '' : ' · sin firma: súbela en Configuración'}.`);
+  paso(100, `Listo: ${areasSel.length} área(s), ${hechas} fichas, ${novs.length} novedades${egr ? '' : ' · sin egresos en el período'}${firma ? '' : ' · sin firma: súbela en Configuración'}.`);
 }
 
 // =====================================================================
@@ -1674,7 +1784,7 @@ async function exportEntrega(desde, hasta, areasSel, boxSel = '#zipProg') {
 routes.fichas = () => {
   view().innerHTML = `<h1 class="title">Exportar e informes</h1><p class="sub">Todas las exportaciones del sistema están aquí: fichas Word/PDF, plan, inventario, calibraciones, traslados e historial. Lo que se abre en formato de impresión se guarda con "Imprimir" → "Guardar como PDF".</p>
   <div class="card" style="margin-bottom:16px;border-color:#9fb7e8"><h2>Entrega semestral</h2>
-    <p class="muted">Genera un ZIP con una carpeta por área. Cada carpeta lleva: Plan de mantención del área, Inventario del área, Informe de novedades (general), Egresos e ingresos (general) y la carpeta <b>Fichas</b> con un Word por equipo, nombrado "Nombre del equipo - código". Un equipo de varias áreas va en cada una.</p>
+    <p class="muted">Genera un ZIP con una carpeta por área. Cada carpeta lleva: Plan de mantención del área, Inventario del área, Informe de novedades (general, formato institucional, con sus respaldos), Egresos e ingresos (general) y la carpeta <b>Fichas</b> con un Word por equipo, nombrado "Nombre del equipo - código". Un equipo de varias áreas va en cada una.</p>
     <div class="toolbar"><label class="muted">Período desde <input type="date" id="enD" value="${semestreActual().desde}"></label><label class="muted">hasta <input type="date" id="enH" value="${semestreActual().hasta}"></label>
       ${Object.entries(AREAS).map(([k, v]) => `<label class="muted"><input type="checkbox" class="enA" value="${k}" checked> ${esc(v)}</label>`).join('')}</div>
     <div class="toolbar"><button class="btn dark" id="enGo">Generar entrega (ZIP)</button><button class="btn" id="enInf">Solo informe de novedades (Word)</button>
@@ -1716,10 +1826,8 @@ routes.fichas = () => {
   $('#aPrint').onclick = () => selA.value ? go('#/imprimir/area/' + selA.value) : toast('Elige un área', 'error');
   $('#enInf').onclick = () => guard(async () => {
     const d = $('#enD').value, h = $('#enH').value; if (d > h) return toast('La fecha "desde" es posterior a "hasta"', 'error');
-    const D = await vendor('js/vendor/docx.umd.js', 'docx');
-    const blob = await informeNovedades(D, d, h, await bufDe(DB.cfg('firma')).catch(() => null), await bufLogo());
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `Informe_de_Novedades_${d}_al_${h}.docx`; a.click();
-    toast('Informe de novedades descargado');
+    const { lista, blob } = await exportNovedadesGeneral(d, h);
+    bajar(blob, `Informe_de_Novedades_${d}_al_${h}.docx`); toast(`Informe de novedades: ${lista.length} novedad(es)`);
   });
   $('#enGo').onclick = () => guard(() => exportEntrega($('#enD').value, $('#enH').value, $$('.enA:checked').map(c => c.value)));
 };
