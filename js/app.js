@@ -1677,7 +1677,7 @@ routes.fichas = () => {
     <p class="muted">Genera un ZIP con una carpeta por área. Cada carpeta lleva: Plan de mantención del área, Inventario del área, Informe de novedades (general), Egresos e ingresos (general) y la carpeta <b>Fichas</b> con un Word por equipo, nombrado "Nombre del equipo - código". Un equipo de varias áreas va en cada una.</p>
     <div class="toolbar"><label class="muted">Período desde <input type="date" id="enD" value="${semestreActual().desde}"></label><label class="muted">hasta <input type="date" id="enH" value="${semestreActual().hasta}"></label>
       ${Object.entries(AREAS).map(([k, v]) => `<label class="muted"><input type="checkbox" class="enA" value="${k}" checked> ${esc(v)}</label>`).join('')}</div>
-    <div class="toolbar"><button class="btn dark" id="enGo">Generar entrega (ZIP)</button>
+    <div class="toolbar"><button class="btn dark" id="enGo">Generar entrega (ZIP)</button><button class="btn" id="enInf">Solo informe de novedades (Word)</button>
       <select id="selArea">${areaOpts('', 'Ver fichas de un área…')}</select><button class="btn" id="aPrint">Ver / imprimir fichas del área (PDF)</button></div>
     <div id="zipProg"></div>
   </div>
@@ -1714,6 +1714,13 @@ routes.fichas = () => {
   $('#xPlan').onclick = () => guard(() => exportPlan()); $('#xInv').onclick = () => guard(() => exportInventario()); $('#xHist').onclick = () => guard(exportHist);
   const selA = $('#selArea');
   $('#aPrint').onclick = () => selA.value ? go('#/imprimir/area/' + selA.value) : toast('Elige un área', 'error');
+  $('#enInf').onclick = () => guard(async () => {
+    const d = $('#enD').value, h = $('#enH').value; if (d > h) return toast('La fecha "desde" es posterior a "hasta"', 'error');
+    const D = await vendor('js/vendor/docx.umd.js', 'docx');
+    const blob = await informeNovedades(D, d, h, await bufDe(DB.cfg('firma')).catch(() => null), await bufLogo());
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `Informe_de_Novedades_${d}_al_${h}.docx`; a.click();
+    toast('Informe de novedades descargado');
+  });
   $('#enGo').onclick = () => guard(() => exportEntrega($('#enD').value, $('#enH').value, $$('.enA:checked').map(c => c.value)));
 };
 
