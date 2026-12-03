@@ -1536,13 +1536,13 @@ function itemsMov(t) {
 }
 async function exportEgresos(anio, asBlob, desde, hasta) {
   const rows = [...(DB.t.movimientos || [])].filter(m => (!anio || m.fecha_egreso.startsWith(anio)) && (!desde || m.fecha_egreso >= desde || !m.fecha_ingreso || m.fecha_ingreso >= desde) && (!hasta || m.fecha_egreso <= hasta)).sort((x, y) => x.fecha_egreso.localeCompare(y.fecha_egreso) || x.id - y.id);
-  if (!rows.length) { if (asBlob) return null; return toast('No hay registros para exportar', 'error'); }
+  if (!rows.length && !asBlob) return toast('No hay registros para exportar', 'error');
   const cols = ['A', 'B', 'C', 'D', 'E'], styles = [2, 2, 4, 4, 2];
   let r = 5;
   const xml = rows.flatMap(m => itemsMov(m.equipos_texto).map(it => { r++; return xRow(r, cols, styles, [it, m.responsable, { d: m.fecha_egreso }, m.fecha_ingreso ? { d: m.fecha_ingreso } : '',
     [m.observaciones, m.guia_numero ? `Guía de despacho N° ${m.guia_numero}` : ''].filter(Boolean).join(' · ')], ''); })).join('');
-  const ys = [...new Set(rows.map(m => m.fecha_egreso.slice(0, 4)))].sort();
-  const out = await xlsxPlantilla('plantillas/egresos.xlsx', 'xl/worksheets/sheet1.xml', xml, r, `Egresos_e_Ingresos_de_Equipos_de_Laboratorio-Taller_${ys.length > 1 ? ys[0] + '_-_' + ys[ys.length - 1] : ys[0]}.xlsx`, asBlob);
+  const ys = [...new Set(rows.map(m => m.fecha_egreso.slice(0, 4)))].sort(); if (!ys.length) ys.push(todayISO().slice(0, 4));
+  const out = await xlsxPlantilla('plantillas/egresos.xlsx', 'xl/worksheets/sheet1.xml', xml, Math.max(r, 6), `Egresos_e_Ingresos_de_Equipos_de_Laboratorio-Taller_${ys.length > 1 ? ys[0] + '_-_' + ys[ys.length - 1] : ys[0]}.xlsx`, asBlob);
   if (asBlob) return out;
   toast(`Exportados ${rows.length} registros`);
 }
@@ -1773,7 +1773,7 @@ async function exportEntrega(desde, hasta, areasSel, boxSel = '#zipProg') {
     zip.file(`${dir}/Plan de Mantención - ${limpiaNom(nomA)}.xlsx`, await exportPlan(ar, true));
     zip.file(`${dir}/Inventario - ${limpiaNom(nomA)}.xlsx`, await exportInventario(ar, true));
     zip.file(`${dir}/Informe de Novedades (general).xlsx`, informe);
-    if (egr) zip.file(`${dir}/Egresos e Ingresos (general).xlsx`, egr);
+    zip.file(`${dir}/Egresos e Ingresos (general).xlsx`, egr);
     const eqs = eqVivos().filter(e => tieneArea(e, ar)).sort((x, y) => nombreFicha(x).localeCompare(nombreFicha(y), 'es', { numeric: true }));
     const usados = {};
     for (const e of eqs) {
@@ -1788,7 +1788,7 @@ async function exportEntrega(desde, hasta, areasSel, boxSel = '#zipProg') {
   paso(96, 'Comprimiendo…');
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }, m => $('#zpb').style.width = (96 + m.percent * 0.04).toFixed(1) + '%');
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = raiz + '.zip'; a.click();
-  paso(100, `Listo: ${areasSel.length} área(s), ${hechas} fichas, ${novs.length} novedades${egr ? '' : ' · sin egresos en el período'}${firma ? '' : ' · sin firma: súbela en Configuración'}.`);
+  paso(100, `Listo: ${areasSel.length} área(s), ${hechas} fichas, ${novs.length} novedades${firma ? '' : ' · sin firma: súbela en Configuración'}.`);
 }
 
 // =====================================================================
